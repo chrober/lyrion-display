@@ -84,7 +84,10 @@ public final class CoverTransitionSmokeTest {
                         + "'></div><div class='np-landscape-track-info'>"
                         + "<div id='np-track-info'><p class='np-title'>Old track</p>"
                         + "<p class='np-text-landscape'>Old artist</p>"
-                        + "<p class='np-text-landscape'>Old album</p></div></div></div></div></body></html>";
+                        + "<p class='np-text-landscape'>Old album</p></div></div>"
+                        + "<div class='np-controls'><div class='np-tech'><obj>FLAC 44.1 kHz</obj> 1 / 8</div>"
+                        + "<div><p class='np-pos'>3:42</p><div id='pos-slider'>progress</div>"
+                        + "<p class='np-duration'>4:12</p></div></div></div></div></body></html>";
                 scenario.onActivity(activity -> {
                     WebView view = new WebView(activity);
                     web.set(view);
@@ -163,6 +166,9 @@ public final class CoverTransitionSmokeTest {
                     + "next.src='https://cover.example.invalid/slow.png';"
                     + "old.parentNode.replaceChild(next,old);"
                     + "document.querySelector('#np-track-info .np-title').textContent='New track';"
+                    + "document.querySelector('.np-tech').textContent='MP3 2 / 8';"
+                    + "document.querySelector('.np-pos').textContent='0:01';"
+                    + "document.querySelector('.np-duration').textContent='5:00';"
                     + "document.querySelector('.np-bgnd>div').style.backgroundImage='url(https://cover.example.invalid/slow.png)';"
                     + "return true;})()");
             assertTrue("Replacement cover requested", requested.await(4, TimeUnit.SECONDS));
@@ -226,12 +232,24 @@ public final class CoverTransitionSmokeTest {
             assertEquals("\"hidden\"", f.eval("getComputedStyle(document.getElementById('np-track-info')).visibility"));
             assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
             assertEquals("\"hidden\"", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).visibility"));
+            assertEquals("\"3:42\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-pos').textContent"));
+            assertEquals("\"4:12\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-duration').textContent"));
+            assertEquals("\"FLAC 44.1 kHz 1 / 8\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-tech').textContent"));
+            assertEquals("\"hidden\"", f.eval("getComputedStyle(document.querySelector('.np-pos:not([data-lyrion-visual-overlay])')).visibility"));
             f.release.countDown();
             f.await(MASKED, "false");
             assertEquals("\"visible\"", f.eval("getComputedStyle(document.getElementById('np-track-info')).visibility"));
             assertEquals("\"New track\"", f.eval("document.querySelector('#np-track-info .np-title').textContent"));
-            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=text]')"));
+            // The outgoing text and the live incoming text animate together.
+            assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=text]')"
+                    + " && document.getElementById('np-track-info').hasAttribute('data-lyrion-text-fade')"
+                    + " && document.querySelectorAll('[data-lyrion-visual-overlay=extra-text]').length===3"
+                    + " && document.querySelectorAll('[data-lyrion-text-fade]').length===4"));
+            f.eval("document.querySelector('.np-pos:not([data-lyrion-visual-overlay])').textContent='0:02'");
+            assertEquals("\"0:02\"", f.eval("document.querySelector('.np-pos:not([data-lyrion-visual-overlay])').textContent"));
+            assertEquals("false", f.eval("document.getElementById('pos-slider').hasAttribute('data-lyrion-text-fade')"));
             f.await(OVERLAY, "false");
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-text-fade]')"));
             assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait]')"));
             f.await(READY, "true");
             assertEquals("\"active\"", f.eval(STATUS));

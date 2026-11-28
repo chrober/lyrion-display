@@ -2,8 +2,8 @@
  * No Vue hooks, server preference changes or persistent client preferences.
  * Keep a detached snapshot of the last fully loaded foreground cover and its
  * matching track text/background. On the same Vue DOM update, hold the old
- * visual state until the new cover decodes; release text and fade both covers
- * together. Native rendering is unchanged between transitions. ES5-compatible.
+ * visual state until the new cover decodes; fade old text out and live new
+ * text in together with both covers. Native rendering is unchanged between transitions. ES5-compatible.
  */
 (function () {
     'use strict';
@@ -14,6 +14,7 @@
     var serial = 0, stopped = false;
     var WAIT = 'data-lyrion-cover-wait', OVERLAY = 'data-lyrion-cover-overlay';
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
+    var TEXT_FADE = 'data-lyrion-text-fade';
     var duration = 1500, loadLimit = 8000;
 
     function report(status) {
@@ -97,7 +98,24 @@
         // explicitly marked and never considered part of the native contract.
         for (var n=nativeBg.nextElementSibling;n;n=n.nextElementSibling)
             if (!n.hasAttribute(VISUAL_OVERLAY)) return null;
-        return {track:track, wrapper:wrapper, bg:nativeBg, bgParent:bgParent};
+        var controls=page.querySelectorAll('.np-controls,.np-controls-wide');
+        if(controls.length!==1)return null;
+        var extra=[];
+        var selectors=['.np-tech','.np-pos','.np-duration'];
+        for(var i=0;i<selectors.length;i++){
+            var nodes=controls[0].querySelectorAll(selectors[i]), nativeNodes=[];
+            for(var j=0;j<nodes.length;j++)
+                if(!nodes[j].hasAttribute(VISUAL_OVERLAY))nativeNodes.push(nodes[j]);
+            if(nativeNodes.length>1)return null;
+            if(nativeNodes.length) {
+                var node=nativeNodes[0];
+                if(node.tagName!==(i===0?'DIV':'P') ||
+                    node.querySelector('img,video,canvas,iframe,button,input'))return null;
+                extra.push(node);
+            }
+        }
+        return {track:track, wrapper:wrapper, bg:nativeBg, bgParent:bgParent,
+            controls:controls[0],extra:extra};
     }
     function stripIds(node) {
         node.removeAttribute('id');
@@ -150,6 +168,32 @@
             copy.style.setProperty('margin','0','important');
         }
     }
+    function captureExtra(node) {
+        var css=getComputedStyle(node), r=node.getBoundingClientRect();
+        if(css.display==='none'||css.visibility==='collapse'||r.width<=0||r.height<=0)return null;
+        // A hidden ancestor (e.g. Show playback progress off) produces
+        // a zero rectangle. Never resurrect disabled display options.
+        var clone=markClone(node.cloneNode(true),'extra-text');
+        stripIds(clone);
+        copyComputed(clone,css,['display','font-family','font-size','font-weight','font-style',
+            'line-height','letter-spacing','word-spacing','text-align','white-space','word-wrap',
+            'word-break','color','padding-top','padding-right','padding-bottom','padding-left',
+            'overflow-x','overflow-y','text-overflow','direction']);
+        clone.style.setProperty('position','fixed','important');
+        clone.style.setProperty('box-sizing','border-box','important');
+        clone.style.setProperty('left',r.left+'px','important');
+        clone.style.setProperty('top',r.top+'px','important');
+        clone.style.setProperty('width',r.width+'px','important');
+        clone.style.setProperty('height',r.height+'px','important');
+        clone.style.setProperty('right','auto','important');
+        clone.style.setProperty('bottom','auto','important');
+        clone.style.setProperty('margin','0','important');
+        clone.style.setProperty('min-width','0','important');
+        clone.style.setProperty('min-height','0','important');
+        clone.style.setProperty('max-width','none','important');
+        clone.style.setProperty('max-height','none','important');
+        return {node:node,clone:clone,parent:node.parentNode};
+    }
     function captureVisual(img) {
         var parts=visualParts(img);
         if (!parts) return null;
@@ -183,31 +227,67 @@
                 'background-position','filter','-webkit-filter','transform','transform-origin',
                 'box-shadow','overflow','backdrop-filter','-webkit-backdrop-filter']);
         }
-        return {parts:parts,text:text,bg:bg,scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
+        var extras=[];
+        for(var i=0;i<parts.extra.length;i++){
+            var extra=captureExtra(parts.extra[i]);
+            if(extra)extras.push(extra);
+        }
+        return {parts:parts,text:text,bg:bg,extras:extras,masked:[],fading:[],
+            scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
     }
-    function revealVisual() {
-        if (!visualOverlay) return;
-        var v=visualOverlay;
-        v.parts.track.removeAttribute(VISUAL_WAIT);
+    function maskText(v,parts) {
+        var nodes=[parts.track].concat(parts.extra);
+        for(var i=0;i<nodes.length;i++){
+            var node=nodes[i];
+            if(v.masked.indexOf(node)<0)v.masked.push(node);
+            node.setAttribute(VISUAL_WAIT,'');
+        }
+    }
+    function startTextFade(v,parts) {
+        // Fade the live native incoming text rather than a second frozen
+        // clone: elapsed/remaining time must continue updating during fade.
+        // Opacity alone does not affect Material's flex layout.
+        var nodes=[parts.track].concat(parts.extra);
+        for(var i=0;i<nodes.length;i++){
+            var node=nodes[i];
+            v.fading.push(node);
+            node.setAttribute(TEXT_FADE,'');
+        }
+        for(var j=0;j<v.masked.length;j++)v.masked[j].removeAttribute(VISUAL_WAIT);
+        v.masked=[];
         v.parts.bg.removeAttribute(VISUAL_WAIT);
-        if (v.text.parentNode) v.text.parentNode.removeChild(v.text);
+        v.text.style.opacity='0';
+        for(var k=0;k<v.extras.length;k++)v.extras[k].clone.style.opacity='0';
     }
     function clearVisualOverlay() {
         if (!visualOverlay) return;
-        revealVisual();
-        if (visualOverlay.bg && visualOverlay.bg.parentNode)
-            visualOverlay.bg.parentNode.removeChild(visualOverlay.bg);
+        var v=visualOverlay;
+        for(var i=0;i<v.masked.length;i++)v.masked[i].removeAttribute(VISUAL_WAIT);
+        for(var j=0;j<v.fading.length;j++)v.fading[j].removeAttribute(TEXT_FADE);
+        v.parts.bg.removeAttribute(VISUAL_WAIT);
+        if(v.text.parentNode)v.text.parentNode.removeChild(v.text);
+        for(var k=0;k<v.extras.length;k++){
+            var clone=v.extras[k].clone;
+            if(clone.parentNode)clone.parentNode.removeChild(clone);
+        }
+        if(v.bg && v.bg.parentNode)v.bg.parentNode.removeChild(v.bg);
         visualOverlay=null;
     }
     function holdVisual(img) {
         var v=previous.visual, parts=visualParts(img);
         if (!v || !parts || v.parts.track!==parts.track || v.parts.wrapper!==parts.wrapper ||
-            v.parts.bg!==parts.bg || v.parts.bgParent!==parts.bgParent) return false;
+            v.parts.bg!==parts.bg || v.parts.bgParent!==parts.bgParent ||
+            v.parts.controls!==parts.controls) return false;
         visualOverlay=v;
         parts.wrapper.appendChild(v.text);
         v.text.scrollTop=v.scrollTop;
         v.text.scrollLeft=v.scrollLeft;
-        parts.track.setAttribute(VISUAL_WAIT,'');
+        for(var i=0;i<v.extras.length;i++){
+            var extra=v.extras[i];
+            if(!parts.controls.contains(extra.parent))return false;
+            extra.parent.appendChild(extra.clone);
+        }
+        maskText(v,parts);
         if (v.bg) {
             v.bg.style.transition='none';
             v.bg.style.opacity='1';
@@ -282,16 +362,20 @@
             state.ready=true;
             if (!overlay) return;
             var old=overlay, bg=visualOverlay && visualOverlay.bg;
-            // Both native images and the native text become visible in the
-            // same animation frame. Keep the existing 1500ms fade-out.
-            old.style.transition='opacity '+duration+'ms ease-in-out';
-            if(bg)bg.style.transition='opacity '+duration+'ms ease-in-out';
+            // Start all artwork and text fades in the same frame.
+            var v=visualOverlay, transition='opacity '+duration+'ms ease-in-out';
+            old.style.transition=transition;
+            if(bg)bg.style.transition=transition;
+            v.text.style.transition=transition;
+            for(var i=0;i<v.extras.length;i++)v.extras[i].clone.style.transition=transition;
             frame=requestAnimationFrame(function(){
                 frame=undefined;
                 if (overlay!==old || stopped) return;
                 if(waitingImage)waitingImage.removeAttribute(WAIT);
                 waitingImage=null;
-                revealVisual();
+                var parts=visualParts(img);
+                if(!parts){disable('unsupported-dom');return;}
+                startTextFade(v,parts);
                 old.style.opacity='0';
                 if(bg)bg.style.opacity='0';
                 clearTimeout(fadeTimer);
@@ -330,9 +414,11 @@
             if(visualOverlay) {
                 var parts=visualParts(next), held=visualOverlay.parts;
                 if(!parts || parts.track!==held.track || parts.wrapper!==held.wrapper ||
-                    parts.bg!==held.bg || parts.bgParent!==held.bgParent) {
+                    parts.bg!==held.bg || parts.bgParent!==held.bgParent ||
+                    parts.controls!==held.controls) {
                     disable('changed-layout');return;
                 }
+                if(waitingImage)maskText(visualOverlay,parts);
             }
             if (!force && next===image && url===source) {
                 // Same-album metadata is immediately native. Refresh the
@@ -373,10 +459,18 @@
                     (r.attributeName==='id' && parent && t.contains(parent))) return true;
                 if(parts && (e===parts.bg || e===parts.bgParent || e===parts.track ||
                     e===parts.wrapper || parts.track.contains(e)))return true;
+                if(parts && parts.controls.contains(e) &&
+                    (e.classList.contains('np-tech')||e.classList.contains('np-pos')||
+                     e.classList.contains('np-duration')||e===parts.controls))return true;
             } else {
                 if (parent && (e===parent || parent.contains(e) || e.contains(parent))) return true;
                 if(parts && (parts.wrapper.contains(e)||parts.bgParent.contains(e)||
                     e.contains(parts.wrapper)||e.contains(parts.bgParent)))return true;
+                if(parts && (e.contains(parts.controls)||parts.controls.contains(e))) {
+                    // Ignore progress bar mutations; refresh snapshots only
+                    // for displayed text or structural controls changes.
+                    if(!e.closest || !e.closest('#pos-slider'))return true;
+                }
             }
         }
         return !!parent && !app.contains(parent);
@@ -393,7 +487,9 @@
             if (!first) { disable('unsupported-dom'); return; }
             parent=first.parentNode;
             style=document.createElement('style');
-            style.textContent='img['+WAIT+'],['+VISUAL_WAIT+']{visibility:hidden!important;}';
+            style.textContent='img['+WAIT+'],['+VISUAL_WAIT+']{visibility:hidden!important;}'+
+                '@keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
+                '['+TEXT_FADE+']{animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}';
             document.head.appendChild(style);
             observer=new MutationObserver(function(records){if(relevant(records))sync(false);});
             observer.observe(app,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','class','id','srcset','style']});
