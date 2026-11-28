@@ -124,6 +124,7 @@
     }
     function markClone(node,kind) {
         node.removeAttribute(VISUAL_WAIT);
+        node.removeAttribute(TEXT_FADE);
         node.setAttribute(VISUAL_OVERLAY,kind);
         node.setAttribute('aria-hidden','true');
         node.style.pointerEvents='none';
@@ -170,7 +171,9 @@
     }
     function captureExtra(node) {
         var css=getComputedStyle(node), r=node.getBoundingClientRect();
-        if(css.display==='none'||css.visibility==='collapse'||r.width<=0||r.height<=0)return null;
+        if(css.display==='none'||css.visibility==='collapse'||
+            (css.visibility==='hidden'&&!node.hasAttribute(VISUAL_WAIT))||
+            r.width<=0||r.height<=0)return null;
         // A hidden ancestor (e.g. Show playback progress off) produces
         // a zero rectangle. Never resurrect disabled display options.
         var clone=markClone(node.cloneNode(true),'extra-text');
@@ -419,6 +422,15 @@
                     disable('changed-layout');return;
                 }
                 if(waitingImage)maskText(visualOverlay,parts);
+                else if(visualOverlay.fading.length) {
+                    // Unexpected replacement of a live incoming element
+                    // during the fade: clean up rather than leave stale text.
+                    var current=[parts.track].concat(parts.extra);
+                    if(current.length!==visualOverlay.fading.length ||
+                        current.some(function(n){return visualOverlay.fading.indexOf(n)<0;})) {
+                        removeOverlay();
+                    }
+                }
             }
             if (!force && next===image && url===source) {
                 // Same-album metadata is immediately native. Refresh the

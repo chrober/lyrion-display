@@ -258,6 +258,25 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
+    @Test public void hiddenTechnicalInfoAndTimesStayHiddenDuringFade() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.eval("(function(){var s=document.createElement('style');"
+                    + "s.textContent='.np-tech,.np-pos,.np-duration{display:none!important}';"
+                    + "document.head.appendChild(s);return true;})()");
+            f.install();
+            f.await(READY, "true");
+            f.replaceCover();
+            f.await(MASKED, "true");
+            assertEquals("0", f.eval("document.querySelectorAll('[data-lyrion-visual-overlay=extra-text]').length"));
+            f.release.countDown();
+            f.await(MASKED, "false");
+            assertEquals("true", f.eval("['.np-tech','.np-pos','.np-duration'].every(function(s){"
+                    + "return getComputedStyle(document.querySelector(s)).display==='none';})"));
+            f.await(OVERLAY, "false");
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-text-fade],[data-lyrion-visual-wait]')"));
+        }
+    }
+
     @Test public void sameAlbumTextRemainsImmediateAndUpdatesHeldSnapshot() throws Exception {
         try (Fixture f = new Fixture("6.5.0", true)) {
             f.install();
