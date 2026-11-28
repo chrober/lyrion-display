@@ -72,7 +72,10 @@ public final class CoverTransitionSmokeTest {
                         + ".np-cover{width:120px;height:120px;object-fit:contain;opacity:1}"
                         + ".np-bgnd,.np-bgnd>div{position:fixed;top:0;left:0;width:180px;height:180px}"
                         + ".np-bgnd-cover{background-size:cover;background-color:#222}"
-                        + ".np-landscape-track-info{width:180px;height:40px}</style>"
+                        + ".np-landscape-track-info{display:flex;width:180px;height:120px}"
+                        + ".np-landscape-track-info div{margin:auto;width:100%;max-height:100%;overflow:auto}"
+                        + ".np-landscape-track-info p{margin:8px 4px!important;line-height:20px}"
+                        + ".np-landscape-track-info .np-title{font-size:18px;letter-spacing:1px}</style>"
                         + "</head><body><div id='app'><div class='np-bgnd'>"
                         + "<div class='np-bgnd-cover' style='background-image:url(data:image/png;base64,"
                         + initial + ")'></div></div><div id='np-page'><div class='"
@@ -80,7 +83,8 @@ public final class CoverTransitionSmokeTest {
                         + "'><img class='np-cover' src='data:image/png;base64," + initial
                         + "'></div><div class='np-landscape-track-info'>"
                         + "<div id='np-track-info'><p class='np-title'>Old track</p>"
-                        + "<p class='np-text-landscape'>Old artist</p></div></div></div></div></body></html>";
+                        + "<p class='np-text-landscape'>Old artist</p>"
+                        + "<p class='np-text-landscape'>Old album</p></div></div></div></div></body></html>";
                 scenario.onActivity(activity -> {
                     WebView view = new WebView(activity);
                     web.set(view);
@@ -176,6 +180,33 @@ public final class CoverTransitionSmokeTest {
                 }
             });
             scenario.close();
+        }
+    }
+
+    @Test public void heldTrackTextPreservesNativeRowGeometryAndSpacing() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.install();
+            f.await(READY, "true");
+            String measure = "(function(selector){var rows=document.querySelector(selector).children;"
+                    + "var result=[];for(var i=0;i<rows.length;i++){var r=rows[i].getBoundingClientRect();"
+                    + "result.push([r.left,r.top,r.width,r.height].map(Math.round));}"
+                    + "return JSON.stringify(result);})";
+            String before=f.eval(measure+"('#np-track-info')");
+            assertEquals("3", f.eval("document.querySelector('#np-track-info').children.length"));
+            assertEquals("true", f.eval("(function(){var p=document.querySelector('#np-track-info').children;"
+                    + "return p[1].getBoundingClientRect().top-p[0].getBoundingClientRect().bottom>=7"
+                    + "&&p[2].getBoundingClientRect().top-p[1].getBoundingClientRect().bottom>=7;})()"));
+            f.replaceCover();
+            f.await(MASKED, "true");
+            assertEquals("The temporary text must preserve every native row's bounds",
+                    before, f.eval(measure+"('[data-lyrion-visual-overlay=text]')"));
+            assertEquals("\"Old album\"", f.eval(
+                    "document.querySelector('[data-lyrion-visual-overlay=text]').children[2].textContent"));
+            f.release.countDown();
+            f.await(OVERLAY, "false");
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait]')"));
+            assertEquals("\"static\"", f.eval(
+                    "getComputedStyle(document.querySelector('#np-track-info .np-title')).position"));
         }
     }
 

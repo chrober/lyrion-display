@@ -119,6 +119,37 @@
             if(v)node.style.setProperty(k,v,'important');
         }
     }
+    function freezeTextLayout(original, clone, bounds) {
+        // A fixed-position clone is no longer the native flex item. Its
+        // paragraph margins can collapse/reflow differently. Capture the
+        // actual rendered boxes, including gaps and wrapping widths, instead
+        // of attempting to recreate Material's responsive spacing rules.
+        for (var i=0;i<original.children.length;i++) {
+            var child=original.children[i], copy=clone.children[i];
+            var r=child.getBoundingClientRect(), css=getComputedStyle(child);
+            if(css.display==='none') {
+                copy.style.setProperty('display','none','important');
+                continue;
+            }
+            copyComputed(copy,css,['display','font-family','font-size','font-weight',
+                'font-style','line-height','letter-spacing','word-spacing','text-align',
+                'white-space','word-wrap','word-break','color','padding-top','padding-right',
+                'padding-bottom','padding-left']);
+            copy.style.setProperty('position','absolute','important');
+            copy.style.setProperty('box-sizing','border-box','important');
+            copy.style.setProperty('left',(r.left-bounds.left-original.clientLeft+original.scrollLeft)+'px','important');
+            copy.style.setProperty('top',(r.top-bounds.top-original.clientTop+original.scrollTop)+'px','important');
+            copy.style.setProperty('right','auto','important');
+            copy.style.setProperty('bottom','auto','important');
+            copy.style.setProperty('width',(r.width||r.right-r.left)+'px','important');
+            copy.style.setProperty('height',(r.height||r.bottom-r.top)+'px','important');
+            copy.style.setProperty('min-width','0','important');
+            copy.style.setProperty('min-height','0','important');
+            copy.style.setProperty('max-width','none','important');
+            copy.style.setProperty('max-height','none','important');
+            copy.style.setProperty('margin','0','important');
+        }
+    }
     function captureVisual(img) {
         var parts=visualParts(img);
         if (!parts) return null;
@@ -136,6 +167,8 @@
         text.style.setProperty('height',(r.height||r.bottom-r.top)+'px','important');
         text.style.setProperty('max-height','none','important');
         text.style.setProperty('margin','0','important');
+        text.style.setProperty('box-sizing','border-box','important');
+        freezeTextLayout(t,text,r);
         var bg=null, bcss=getComputedStyle(parts.bg);
         if (parts.bg.classList.contains('np-bgnd-cover') &&
             bcss.backgroundImage!=='none' && getComputedStyle(parts.bgParent).display!=='none') {
@@ -150,7 +183,7 @@
                 'background-position','filter','-webkit-filter','transform','transform-origin',
                 'box-shadow','overflow','backdrop-filter','-webkit-backdrop-filter']);
         }
-        return {parts:parts,text:text,bg:bg,scrollTop:t.scrollTop};
+        return {parts:parts,text:text,bg:bg,scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
     }
     function revealVisual() {
         if (!visualOverlay) return;
@@ -173,6 +206,7 @@
         visualOverlay=v;
         parts.wrapper.appendChild(v.text);
         v.text.scrollTop=v.scrollTop;
+        v.text.scrollLeft=v.scrollLeft;
         parts.track.setAttribute(VISUAL_WAIT,'');
         if (v.bg) {
             v.bg.style.transition='none';

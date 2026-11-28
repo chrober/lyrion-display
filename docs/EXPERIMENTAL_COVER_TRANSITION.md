@@ -10,3 +10,5 @@ This is an experimental Lyrion Display 0.4.4 RC, not a public release.
 - Background disabled is supported (no background overlay). Missing covers, unsupported WebView features, decode failures, layout changes and an eight-second load timeout return to native rendering; resizing resets the snapshot.
 - Initial load is not animated. Special dimmed/placeholder/overlay/emblem states use native rendering. Rapid skips discard outdated pending work. Test physical Fire TV performance with both layers, particularly the CSS blur, and check no stale text or image remains after fallback.
 - `window.__lyrionCoverTransition.status` exposes the compatibility decision without URLs or names.
+
+The held text snapshot freezes the measured bounding boxes of its original direct children (title, artist, album and optional rating) so changing from a native flex item to a fixed overlay does not change paragraph gaps or wrapping. No native paragraph style is changed. The WebView test compares row geometry before and during a deliberately delayed cover load.
