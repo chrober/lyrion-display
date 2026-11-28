@@ -16,6 +16,9 @@
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
     var TEXT_FADE = 'data-lyrion-text-fade';
     var duration = 1500, loadLimit = 8000;
+    // Diagnostic variant B: keep Material's native background, but never
+    // create a second GPU-filtered background layer or mask the native one.
+    var crossfadeBackground = false;
 
     function report(status) {
         state.status = status;
@@ -242,7 +245,7 @@
         text.style.setProperty('box-sizing','border-box','important');
         freezeTextLayout(t,text,r);
         var bg=null, bcss=getComputedStyle(parts.bg);
-        if (parts.bg.classList.contains('np-bgnd-cover') &&
+        if (crossfadeBackground && parts.bg.classList.contains('np-bgnd-cover') &&
             bcss.backgroundImage!=='none' && getComputedStyle(parts.bgParent).display!=='none') {
             bg=markClone(parts.bg.cloneNode(false),'background');
             stripIds(bg);
@@ -321,7 +324,7 @@
             v.bg.style.opacity='1';
             parts.bgParent.appendChild(v.bg);
         }
-        parts.bg.setAttribute(VISUAL_WAIT,'');
+        if(crossfadeBackground)parts.bg.setAttribute(VISUAL_WAIT,'');
         return true;
     }
     function geometry(img) {

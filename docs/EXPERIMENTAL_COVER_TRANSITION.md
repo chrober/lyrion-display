@@ -1,3 +1,7 @@
+# Diagnostic variant B: native background, no background crossfade
+
+This isolated build is based on 7d7d280. Keep Show background image enabled for the comparison. The adapter does not create, hide, or animate a background overlay; Material Skin's own background updates normally, potentially earlier than the foreground/text fade. The foreground and all track text retain the same 1500 ms animation. All other code and compatibility gates are unchanged. Compare repeated transitions into the known problematic track with the original signed RC and record the crash buffer if a crash occurs. Do not merge or publish this diagnostic variant.
+
 # Experimental synchronized cover transition
 
 This is an experimental Lyrion Display 0.4.4 RC, not a public release.

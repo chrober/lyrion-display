@@ -270,8 +270,10 @@ public final class CoverTransitionSmokeTest {
             assertEquals("\"Old track\"", f.eval(
                     "document.querySelector('[data-lyrion-visual-overlay=text] .np-title').textContent"));
             assertEquals("\"hidden\"", f.eval("getComputedStyle(document.getElementById('np-track-info')).visibility"));
-            assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
-            assertEquals("\"hidden\"", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).visibility"));
+            // Variant B: Material's native background is never masked or cloned.
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
+            assertEquals("\"visible\"", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).visibility"));
+            assertEquals("false", f.eval("document.querySelector('.np-bgnd>div').hasAttribute('data-lyrion-visual-wait')"));
             assertEquals("\"3:42\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-pos').textContent"));
             assertEquals("\"4:12\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-duration').textContent"));
             assertEquals("\"FLAC 44.1 kHz 1 / 8\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-tech').textContent"));
