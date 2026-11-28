@@ -256,7 +256,7 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
-    @Test public void nativeBackgroundFadesThroughWithoutCloningOrChangingNativeStyle() throws Exception {
+    @Test public void nativeBackgroundCrossfadesImageSourcesWithoutCloningOrChangingNativeStyle() throws Exception {
         try (Fixture f = new Fixture("6.5.0", true)) {
             f.install();
             f.await(READY,"true");
@@ -271,10 +271,12 @@ public final class CoverTransitionSmokeTest {
             f.release.countDown();
             f.await(MASKED,"false");
             f.await("window.__lyrionCoverTransition.backgroundFades","1");
-            f.await("window.bg.getAttribute('data-lyrion-bg-phase')","\"in\"");
-            assertEquals("true",f.eval("!window.bg.hasAttribute('data-lyrion-bg-hold')"
+            f.await("getComputedStyle(window.bg).backgroundImage.indexOf('cross-fade(')>=0","true");
+            assertEquals("true",f.eval("window.bg.hasAttribute('data-lyrion-bg-hold')"
                     + "&&getComputedStyle(window.bg).backgroundImage.indexOf('slow.png')>=0"
-                    + "&&window.bg.parentNode.children.length===1"));
+                    + "&&window.bg.parentNode.children.length===1"
+                    + "&&getComputedStyle(window.bg).opacity==='1'"
+                    + "&&getComputedStyle(window.bg).filter==='blur(4px)'"));
             f.await(OVERLAY,"false");
             assertEquals("true",f.eval("window.bg===document.querySelector('.np-bgnd>div')"
                     + "&&!window.bg.hasAttribute('data-lyrion-bg-hold')"

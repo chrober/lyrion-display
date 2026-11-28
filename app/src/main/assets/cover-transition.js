@@ -1,8 +1,8 @@
 /* Experimental, fail-closed Material Skin 6.5.0 /np-only cover transition.
  * No Vue hooks, server preference changes or persistent client preferences.
  * Keep a detached snapshot of the last fully loaded foreground cover and its
- * matching track text. Hold the native background URL temporarily and fade
- * its single native element out/in; no cloned or rasterized backgrounds.
+ * matching track text. Blend two image sources in the single native
+ * background before Material's unchanged filter; no background clones.
  * Native rendering is unchanged between transitions. ES5-compatible.
  */
 (function () {
@@ -16,9 +16,10 @@
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
     var TEXT_FADE = 'data-lyrion-text-fade';
     var duration = 1500, loadLimit = 8000;
-    // Diagnostic E: one native background, two sequential 750ms fades.
+    // Diagnostic F: blend image sources, not filtered-element opacity.
     var BG_HOLD='data-lyrion-bg-hold', BG_PHASE='data-lyrion-bg-phase';
-    var bgRule, bgFade=null;
+    var bgRule, bgFade=null, bgFrame=null;
+    var bgFrameInterval=1000/30;
 
     function report(status) {
         state.status = status;
@@ -266,8 +267,9 @@
         var b=bgFade;
         bgFade=null;
         state.backgroundMode='native';
+        if(bgFrame!==null)cancelAnimationFrame(bgFrame);
+        bgFrame=null;
         if(b){
-            b.node.removeEventListener('animationend',onBackgroundAnimationEnd);
             b.node.removeAttribute(BG_PHASE);
             b.node.removeAttribute(BG_HOLD);
         }
@@ -278,7 +280,9 @@
         // cover, with the new URL already supplied by Vue. Default backdrops,
         // disabled backgrounds and independent updates stay native.
         var node=parts.bg, css=getComputedStyle(node);
-        if(!bgRule || !node.classList.contains('np-bgnd-cover') ||
+        if(!bgRule || !window.CSS || !CSS.supports ||
+            !CSS.supports('background-image','-webkit-cross-fade(url("a"),url("b"),50%)') ||
+            !node.classList.contains('np-bgnd-cover') ||
             getComputedStyle(parts.bgParent).display==='none' ||
             css.visibility!=='visible' || css.opacity!=='1' ||
             !matchesArtwork(v.bgImage,previous.url) ||
@@ -286,24 +290,9 @@
             v.bgImage===node.style.backgroundImage)return;
         bgRule.setProperty('background-image',v.bgImage,'important');
         if(!bgRule.getPropertyValue('background-image'))return;
-        bgFade={node:node,target:node.style.backgroundImage,phase:'hold'};
+        bgFade={node:node,from:v.bgImage,target:node.style.backgroundImage,phase:'hold'};
         node.setAttribute(BG_HOLD,'');
         state.backgroundMode='held';
-    }
-    function onBackgroundAnimationEnd(event) {
-        var b=bgFade;
-        if(!b || event.target!==b.node || b.phase!=='out' ||
-            event.animationName!=='lyrionNativeBgOut')return;
-        if(!b.node.classList.contains('np-bgnd-cover') ||
-            b.node.style.backgroundImage!==b.target){
-            clearBackgroundFade();return;
-        }
-        // At zero opacity, remove only the temporary CSS override. Vue's
-        // own current background URL and all native filters remain intact.
-        b.phase='in';
-        b.node.removeAttribute(BG_HOLD);
-        b.node.setAttribute(BG_PHASE,'in');
-        state.backgroundMode='fade-in';
     }
     function beginBackgroundFade(parts) {
         var b=bgFade;
@@ -312,11 +301,39 @@
             b.node.style.backgroundImage!==b.target){
             clearBackgroundFade();return;
         }
-        b.phase='out';
-        b.node.addEventListener('animationend',onBackgroundAnimationEnd);
-        b.node.setAttribute(BG_PHASE,'out');
-        state.backgroundMode='fade-out';
+        // Keep the native element at opacity 1 and never change its filter.
+        // Old Blink's prefixed cross-fade weights the second image by the
+        // percentage. Update only the image value, capped at 30 updates/s.
+        // Elapsed time, not frame count, determines progress after a stall.
+        var start=performance.now(), last=-Infinity;
+        b.phase='blend';
+        b.node.setAttribute(BG_PHASE,'blend');
+        state.backgroundMode='image-crossfade';
         state.backgroundFades++;
+        function tick(now){
+            bgFrame=null;
+            if(bgFade!==b)return;
+            try{
+                if(!b.node.classList.contains('np-bgnd-cover') ||
+                    b.node.style.backgroundImage!==b.target){
+                    clearBackgroundFade();return;
+                }
+                var t=Math.max(0,Math.min(1,(now-start)/duration));
+                if(t>=1){clearBackgroundFade();return;}
+                if(now-last>=bgFrameInterval){
+                    // Smoothstep approximates the existing ease-in-out fade.
+                    var p=Math.round(1000*t*t*(3-2*t))/10;
+                    bgRule.setProperty('background-image',
+                        '-webkit-cross-fade('+b.from+','+b.target+','+p+'%)','important');
+                    if(bgRule.getPropertyValue('background-image').indexOf('cross-fade(')<0){
+                        clearBackgroundFade();return;
+                    }
+                    last=now;
+                }
+                bgFrame=requestAnimationFrame(tick);
+            }catch(e){clearBackgroundFade();}
+        }
+        bgFrame=requestAnimationFrame(tick);
     }
     function maskText(v,parts) {
         var nodes=[parts.track].concat(parts.extra);
@@ -576,10 +593,6 @@
             // The first rule is a scoped, temporary override of the native
             // URL, written through CSSOM rather than modifying Vue's style.
             style.textContent='.np-bgnd .np-bgnd-cover['+BG_HOLD+']{}'+
-                '@keyframes lyrionNativeBgOut{from{opacity:1;}to{opacity:0;}}'+
-                '@keyframes lyrionNativeBgIn{from{opacity:0;}to{opacity:1;}}'+
-                '['+BG_PHASE+'="out"]{animation:lyrionNativeBgOut '+(duration/2)+'ms ease-in-out both!important;}'+
-                '['+BG_PHASE+'="in"]{animation:lyrionNativeBgIn '+(duration/2)+'ms ease-in-out both!important;}'+
                 'img['+WAIT+'],['+VISUAL_WAIT+']{visibility:hidden!important;}'+
                 '@keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
                 '['+TEXT_FADE+']{animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}';
