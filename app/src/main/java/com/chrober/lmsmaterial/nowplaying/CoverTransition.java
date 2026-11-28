@@ -13,19 +13,30 @@ import java.nio.charset.StandardCharsets;
 final class CoverTransition {
     private CoverTransition() { }
 
+    static String normalizeMode(String mode) {
+        return "dim".equals(mode) || "sync".equals(mode) || "none".equals(mode)
+                ? mode : "crossfade";
+    }
+
     static String javascript(Context context) throws IOException {
+        return javascript(context, "crossfade");
+    }
+
+    static String javascript(Context context, String mode) throws IOException {
         try (InputStream input = context.getAssets().open("cover-transition.js");
                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[4096];
             int count;
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+            // Mode is normalized to a fixed allowlist before injection.
+            return new String(output.toByteArray(), StandardCharsets.UTF_8)
+                    .replace("/*__BACKGROUND_MODE__*/'crossfade'", "'" + normalizeMode(mode) + "'");
         }
     }
 
-    static void install(Context context, WebView view) {
+    static void install(Context context, WebView view, String mode) {
         try {
-            view.evaluateJavascript(javascript(context), raw -> {
+            view.evaluateJavascript(javascript(context, mode), raw -> {
                 // Do not log arbitrary WebView content, URLs or player information.
                 if (raw != null && raw.matches("\\\"(active|checking|unsupported-mode|unsupported-version|unsupported-webview|unsupported-dom|render-fallback|snapshot-unavailable|decode-fallback|load-timeout|changed-layout|page-hidden)\\\""))
                     Log.i("LyrionCoverTransition", "state=" + raw);

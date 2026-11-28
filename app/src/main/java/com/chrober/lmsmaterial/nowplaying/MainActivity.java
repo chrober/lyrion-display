@@ -69,6 +69,7 @@ public final class MainActivity extends Activity {
     private static final String KEY_SHOW_PLAYER_NAME = "show_player_name";
     private static final String KEY_SHOW_TRACK_NUMBER = "show_track_number";
     private static final String KEY_SHOW_BACKGROUND_IMAGE = "show_background_image";
+    private static final String KEY_BACKGROUND_TRANSITION = "background_transition";
     private static final String KEY_SHOW_ARTIST_CONTEXT = "show_artist_context";
     private static final String KEY_THEME = "material_theme";
     private static final String KEY_COLOR = "material_color";
@@ -356,8 +357,47 @@ public final class MainActivity extends Activity {
                         : "Accent follows Material Skin's current album cover.",
                     14, SUBTEXT, false), 0, 8);
         }
-        add(content, displayCheckbox("Show background image",
-                prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE), 0, 18);
+        CheckBox backgroundCheckbox = displayCheckbox("Show background image",
+                prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
+        add(content, backgroundCheckbox, 0, 2);
+        add(content, label("Background transition", 15, SUBTEXT, false), 3, 0);
+        Spinner backgroundTransitionSpinner = new Spinner(this);
+        List<String> backgroundModes = new ArrayList<>();
+        backgroundModes.add("Crossfade");
+        backgroundModes.add("Soft dimming");
+        backgroundModes.add("Synchronized switch");
+        backgroundModes.add("No transition");
+        String[] backgroundModeKeys = {"crossfade", "dim", "sync", "none"};
+        String[] backgroundModeHelp = {
+                "Smoothly blends background images. May cause slow transitions or crashes on older devices.",
+                "Briefly dims the background during the image change.",
+                "Switches the background image halfway through the cover transition.",
+                "Uses Material Skin's original background image change."
+        };
+        ArrayAdapter<String> backgroundAdapter = themedSpinnerAdapter(backgroundModes);
+        backgroundAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        backgroundTransitionSpinner.setAdapter(backgroundAdapter);
+        backgroundTransitionSpinner.setContentDescription("Background transition");
+        int selectedBackgroundMode = 0;
+        for (int i = 0; i < backgroundModeKeys.length; i++)
+            if (backgroundModeKeys[i].equals(backgroundTransitionMode())) selectedBackgroundMode = i;
+        backgroundTransitionSpinner.setSelection(selectedBackgroundMode);
+        backgroundTransitionSpinner.setEnabled(backgroundCheckbox.isChecked());
+        add(content, framedControl(backgroundTransitionSpinner), 4, 8);
+        TextView backgroundHelp = label(backgroundModeHelp[selectedBackgroundMode], 14, SUBTEXT, false);
+        add(content, backgroundHelp, 0, 18);
+        backgroundTransitionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos < 0 || pos >= backgroundModeKeys.length) return;
+                prefs.edit().putString(KEY_BACKGROUND_TRANSITION, backgroundModeKeys[pos]).apply();
+                backgroundHelp.setText(backgroundModeHelp[pos]);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        backgroundCheckbox.setOnCheckedChangeListener((button, checked) -> {
+            prefs.edit().putBoolean(KEY_SHOW_BACKGROUND_IMAGE, checked).apply();
+            backgroundTransitionSpinner.setEnabled(checked);
+        });
         content.addView(label("DISPLAY", 15, ACCENT, true));
         awakeCheckbox = new CheckBox(this);
         awakeCheckbox.setText("Keep screen awake");
@@ -678,6 +718,10 @@ public final class MainActivity extends Activity {
     }
 
     /** Return with persisted options, preserving the last valid connection. */
+    private String backgroundTransitionMode() {
+        return CoverTransition.normalizeMode(prefs.getString(KEY_BACKGROUND_TRANSITION, "crossfade"));
+    }
+
     private void returnToNowPlaying() {
         if (!configured()) {
             Toast.makeText(this, "Select a server and player first.", Toast.LENGTH_SHORT).show();
@@ -727,6 +771,7 @@ public final class MainActivity extends Activity {
             setContentView(displayRoot);
             if (action == NowPlayingReturnPolicy.Action.REUSE) {
                 displayLoading.setVisibility(View.GONE);
+                CoverTransition.install(this, browser, backgroundTransitionMode());
             } else if (action == NowPlayingReturnPolicy.Action.APPLY_OPTIONS) {
                 // CSS-only changes take effect in place. Material's own
                 // origin-local preference changes can request one reload.
@@ -1052,7 +1097,7 @@ public final class MainActivity extends Activity {
         }
         sampleWebPalette(view, null);
         // Optional enhancement: never make startup readiness depend on artwork.
-        CoverTransition.install(this, view);
+        CoverTransition.install(this, view, backgroundTransitionMode());
     }
 
     private void materialProbeFailed(MaterialSkinProbe.Result result) {

@@ -1,14 +1,28 @@
 /* Experimental, fail-closed Material Skin 6.5.0 /np-only cover transition.
  * No Vue hooks, server preference changes or persistent client preferences.
  * Keep a detached snapshot of the last fully loaded foreground cover and its
- * matching track text. Blend two image sources in the single native
- * background before Material's unchanged filter; no background clones.
- * Native rendering is unchanged between transitions. ES5-compatible.
+ * matching track text/background. On the same Vue DOM update, hold the old
+ * visual state until the new cover decodes; fade old text out and live new
+ * text in together with both covers. Native rendering is unchanged between transitions. ES5-compatible.
  */
 (function () {
     'use strict';
-    if (window.__lyrionCoverTransition) return window.__lyrionCoverTransition.status;
-    var state = window.__lyrionCoverTransition = {status: 'checking', ready: false, backgroundMode:'native', backgroundFades:0};
+    var requestedMode=/*__BACKGROUND_MODE__*/'crossfade';
+    if (window.__lyrionCoverTransition) {
+        if(typeof window.__lyrionCoverTransition.setMode==='function')
+            window.__lyrionCoverTransition.setMode(requestedMode);
+        return window.__lyrionCoverTransition.status;
+    }
+    var mode=requestedMode;
+    var state = window.__lyrionCoverTransition = {status: 'checking', ready: false, backgroundMode:mode};
+    state.setMode=function(next){
+        if(next!=='crossfade' && next!=='dim' && next!=='sync' && next!=='none')return;
+        if(next===mode)return;
+        mode=next;state.backgroundMode=next;
+        // A reused WebView receives the new preference without navigation.
+        // Cancel all old mode work before taking the next native snapshot.
+        if(!stopped && app)sync(true);
+    };
     var observer, retryTimer, loadTimer, fadeTimer, frame, style, waitingImage, listeningImage;
     var app, parent, image, source, previous, overlay, visualOverlay;
     var serial = 0, stopped = false;
@@ -16,10 +30,7 @@
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
     var TEXT_FADE = 'data-lyrion-text-fade';
     var duration = 1500, loadLimit = 8000;
-    // Diagnostic F: blend image sources, not filtered-element opacity.
-    var BG_HOLD='data-lyrion-bg-hold', BG_PHASE='data-lyrion-bg-phase';
-    var bgRule, bgFade=null, bgFrame=null;
-    var bgFrameInterval=1000/30;
+    var BG_HOLD='data-lyrion-bg-hold', bgRule, bgTimer, bgHold=null, dimLayer=null;
 
     function report(status) {
         state.status = status;
@@ -48,7 +59,7 @@
         waitingImage = null;
         if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
         overlay = null;
-        clearBackgroundFade();
+        clearBackgroundHold();
         clearVisualOverlay();
     }
     function disable(reason) {
@@ -246,13 +257,26 @@
         text.style.setProperty('margin','0','important');
         text.style.setProperty('box-sizing','border-box','important');
         freezeTextLayout(t,text,r);
-        var bgImage=parts.bg.style.backgroundImage;
+        var bg=null, bcss=getComputedStyle(parts.bg);
+        if (mode==='crossfade' && parts.bg.classList.contains('np-bgnd-cover') &&
+            bcss.backgroundImage!=='none' && getComputedStyle(parts.bgParent).display!=='none') {
+            bg=markClone(parts.bg.cloneNode(false),'background');
+            stripIds(bg);
+            // Copy the already-used CSS URL and actual computed layout/filter
+            // because Material's geometry rules target only its first child.
+            // No explicit preload request; browser cache policy still applies.
+            copyComputed(bg,bcss,['position','top','left','right','bottom','width','height',
+                'box-sizing','margin-top','margin-left','margin-right','margin-bottom',
+                'background-image','background-color','background-size','background-repeat',
+                'background-position','filter','-webkit-filter','transform','transform-origin',
+                'box-shadow','overflow','backdrop-filter','-webkit-backdrop-filter']);
+        }
         var extras=[];
         for(var i=0;i<parts.extra.length;i++){
             var extra=captureExtra(parts.extra[i]);
             if(extra)extras.push(extra);
         }
-        return {parts:parts,text:text,bgImage:bgImage,extras:extras,masked:[],fading:[],
+        return {parts:parts,text:text,bg:bg,bgImage:parts.bg.style.backgroundImage,extras:extras,masked:[],fading:[],
             scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
     }
     function absoluteUrl(url) {
@@ -263,26 +287,22 @@
         var match=/^url\((?:"([^"]*)"|'([^']*)'|([^)]*))\)$/.exec(cssImage);
         return !!match && absoluteUrl(match[1]||match[2]||match[3])===absoluteUrl(url);
     }
-    function clearBackgroundFade() {
-        var b=bgFade;
-        bgFade=null;
-        state.backgroundMode='native';
-        if(bgFrame!==null)cancelAnimationFrame(bgFrame);
-        bgFrame=null;
-        if(b){
-            b.node.removeAttribute(BG_PHASE);
-            b.node.removeAttribute(BG_HOLD);
-        }
+    function releaseBackgroundUrl() {
+        if(bgHold)bgHold.node.removeAttribute(BG_HOLD);
         if(bgRule)bgRule.removeProperty('background-image');
+        bgHold=null;
+    }
+    function clearBackgroundHold() {
+        clearTimeout(bgTimer);
+        releaseBackgroundUrl();
+        if(dimLayer && dimLayer.parentNode)dimLayer.parentNode.removeChild(dimLayer);
+        dimLayer=null;
     }
     function holdBackground(v,parts,img) {
-        // Only hold an artwork URL actually used by Material for the old
-        // cover, with the new URL already supplied by Vue. Default backdrops,
-        // disabled backgrounds and independent updates stay native.
+        // Only override the URL if the old and new artwork correspond exactly
+        // to the foreground. Never modify Vue's own style or native filters.
         var node=parts.bg, css=getComputedStyle(node);
-        if(!bgRule || !window.CSS || !CSS.supports ||
-            !CSS.supports('background-image','-webkit-cross-fade(url("a"),url("b"),50%)') ||
-            !node.classList.contains('np-bgnd-cover') ||
+        if(!bgRule || !node.classList.contains('np-bgnd-cover') ||
             getComputedStyle(parts.bgParent).display==='none' ||
             css.visibility!=='visible' || css.opacity!=='1' ||
             !matchesArtwork(v.bgImage,previous.url) ||
@@ -290,50 +310,28 @@
             v.bgImage===node.style.backgroundImage)return;
         bgRule.setProperty('background-image',v.bgImage,'important');
         if(!bgRule.getPropertyValue('background-image'))return;
-        bgFade={node:node,from:v.bgImage,target:node.style.backgroundImage,phase:'hold'};
+        bgHold={node:node,target:node.style.backgroundImage};
         node.setAttribute(BG_HOLD,'');
-        state.backgroundMode='held';
     }
-    function beginBackgroundFade(parts) {
-        var b=bgFade;
-        if(!b)return;
-        if(b.node!==parts.bg || !b.node.classList.contains('np-bgnd-cover') ||
-            b.node.style.backgroundImage!==b.target){
-            clearBackgroundFade();return;
+    function beginBackgroundSwitch(parts) {
+        if(!bgHold)return;
+        if(bgHold.node!==parts.bg || !parts.bg.classList.contains('np-bgnd-cover') ||
+            parts.bg.style.backgroundImage!==bgHold.target){
+            clearBackgroundHold();return;
         }
-        // Keep the native element at opacity 1 and never change its filter.
-        // Old Blink's prefixed cross-fade weights the second image by the
-        // percentage. Update only the image value, capped at 30 updates/s.
-        // Elapsed time, not frame count, determines progress after a stall.
-        var start=performance.now(), last=-Infinity;
-        b.phase='blend';
-        b.node.setAttribute(BG_PHASE,'blend');
-        state.backgroundMode='image-crossfade';
-        state.backgroundFades++;
-        function tick(now){
-            bgFrame=null;
-            if(bgFade!==b)return;
-            try{
-                if(!b.node.classList.contains('np-bgnd-cover') ||
-                    b.node.style.backgroundImage!==b.target){
-                    clearBackgroundFade();return;
-                }
-                var t=Math.max(0,Math.min(1,(now-start)/duration));
-                if(t>=1){clearBackgroundFade();return;}
-                if(now-last>=bgFrameInterval){
-                    // Smoothstep approximates the existing ease-in-out fade.
-                    var p=Math.round(1000*t*t*(3-2*t))/10;
-                    bgRule.setProperty('background-image',
-                        '-webkit-cross-fade('+b.from+','+b.target+','+p+'%)','important');
-                    if(bgRule.getPropertyValue('background-image').indexOf('cross-fade(')<0){
-                        clearBackgroundFade();return;
-                    }
-                    last=now;
-                }
-                bgFrame=requestAnimationFrame(tick);
-            }catch(e){clearBackgroundFade();}
+        if(mode==='dim'){
+            // A plain unfiltered viewport-sized sibling, behind the native
+            // foreground. No opacity or filter changes on Material's image.
+            dimLayer=document.createElement('div');
+            dimLayer.setAttribute(VISUAL_OVERLAY,'dimming');
+            dimLayer.setAttribute('aria-hidden','true');
+            dimLayer.style.cssText='position:fixed;top:0;left:0;right:0;bottom:0;'+
+                'margin:0;pointer-events:none;background:#000;opacity:0;'+
+                'filter:none;backdrop-filter:none;-webkit-backdrop-filter:none;'+
+                'transform:none;box-shadow:none;animation:lyrionBackgroundDim '+duration+'ms ease-in-out both;';
+            parts.bgParent.appendChild(dimLayer);
         }
-        bgFrame=requestAnimationFrame(tick);
+        bgTimer=setTimeout(releaseBackgroundUrl,duration/2);
     }
     function maskText(v,parts) {
         var nodes=[parts.track].concat(parts.extra);
@@ -355,6 +353,7 @@
         }
         for(var j=0;j<v.masked.length;j++)v.masked[j].removeAttribute(VISUAL_WAIT);
         v.masked=[];
+        v.parts.bg.removeAttribute(VISUAL_WAIT);
         v.text.style.opacity='0';
         for(var k=0;k<v.extras.length;k++)v.extras[k].clone.style.opacity='0';
     }
@@ -363,11 +362,13 @@
         var v=visualOverlay;
         for(var i=0;i<v.masked.length;i++)v.masked[i].removeAttribute(VISUAL_WAIT);
         for(var j=0;j<v.fading.length;j++)v.fading[j].removeAttribute(TEXT_FADE);
+        v.parts.bg.removeAttribute(VISUAL_WAIT);
         if(v.text.parentNode)v.text.parentNode.removeChild(v.text);
         for(var k=0;k<v.extras.length;k++){
             var clone=v.extras[k].clone;
             if(clone.parentNode)clone.parentNode.removeChild(clone);
         }
+        if(v.bg && v.bg.parentNode)v.bg.parentNode.removeChild(v.bg);
         visualOverlay=null;
     }
     function holdVisual(img) {
@@ -385,7 +386,13 @@
             extra.parent.appendChild(extra.clone);
         }
         maskText(v,parts);
-        holdBackground(v,parts,img);
+        if (v.bg) {
+            v.bg.style.transition='none';
+            v.bg.style.opacity='1';
+            parts.bgParent.appendChild(v.bg);
+        }
+        if(mode==='crossfade')parts.bg.setAttribute(VISUAL_WAIT,'');
+        else if(mode==='dim'||mode==='sync')holdBackground(v,parts,img);
         return true;
     }
     function geometry(img) {
@@ -453,10 +460,11 @@
             previous=next;
             state.ready=true;
             if (!overlay) return;
-            var old=overlay;
+            var old=overlay, bg=visualOverlay && visualOverlay.bg;
             // Start all artwork and text fades in the same frame.
             var v=visualOverlay, transition='opacity '+duration+'ms ease-in-out';
             old.style.transition=transition;
+            if(bg)bg.style.transition=transition;
             v.text.style.transition=transition;
             for(var i=0;i<v.extras.length;i++)v.extras[i].clone.style.transition=transition;
             frame=requestAnimationFrame(function(){
@@ -467,8 +475,9 @@
                 var parts=visualParts(img);
                 if(!parts){disable('unsupported-dom');return;}
                 startTextFade(v,parts);
-                beginBackgroundFade(parts);
+                if(mode==='dim'||mode==='sync')beginBackgroundSwitch(parts);
                 old.style.opacity='0';
+                if(bg)bg.style.opacity='0';
                 clearTimeout(fadeTimer);
                 fadeTimer=setTimeout(function(){if(overlay===old)removeOverlay();},duration+100);
             });
@@ -509,9 +518,10 @@
                     parts.controls!==held.controls) {
                     disable('changed-layout');return;
                 }
-                if(bgFade && (bgFade.node!==parts.bg ||
-                    !parts.bg.classList.contains('np-bgnd-cover') ||
-                    parts.bg.style.backgroundImage!==bgFade.target))clearBackgroundFade();
+                if((bgHold && (bgHold.node!==parts.bg ||
+                    parts.bg.style.backgroundImage!==bgHold.target)) ||
+                    ((bgHold||dimLayer) && !parts.bg.classList.contains('np-bgnd-cover')))
+                    clearBackgroundHold();
                 if(waitingImage)maskText(visualOverlay,parts);
                 else if(visualOverlay.fading.length) {
                     // Unexpected replacement of a live incoming element
@@ -590,9 +600,8 @@
             if (!first) { disable('unsupported-dom'); return; }
             parent=first.parentNode;
             style=document.createElement('style');
-            // The first rule is a scoped, temporary override of the native
-            // URL, written through CSSOM rather than modifying Vue's style.
             style.textContent='.np-bgnd .np-bgnd-cover['+BG_HOLD+']{}'+
+                '@keyframes lyrionBackgroundDim{0%,100%{opacity:0;}50%{opacity:.6;}}'+
                 'img['+WAIT+'],['+VISUAL_WAIT+']{visibility:hidden!important;}'+
                 '@keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
                 '['+TEXT_FADE+']{animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}';

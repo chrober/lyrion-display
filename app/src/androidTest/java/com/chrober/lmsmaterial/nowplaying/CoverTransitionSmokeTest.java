@@ -71,7 +71,7 @@ public final class CoverTransitionSmokeTest {
                         + "<style>.np-image-landscape{position:relative;width:120px;height:120px}"
                         + ".np-cover{width:120px;height:120px;object-fit:contain;opacity:1}"
                         + ".np-bgnd,.np-bgnd>div{position:fixed;top:0;left:0;width:180px;height:180px}"
-                        + ".np-bgnd-cover{background-size:cover;background-color:#222;filter:blur(4px)}"
+                        + ".np-bgnd-cover{background-size:cover;background-color:#222}"
                         + ".np-landscape-track-info{display:flex;width:180px;height:120px}"
                         + ".np-landscape-track-info div{margin:auto;width:100%;max-height:100%;overflow:auto}"
                         + ".np-landscape-track-info p{margin:8px 4px!important;line-height:20px}"
@@ -157,7 +157,11 @@ public final class CoverTransitionSmokeTest {
         }
 
         void install() throws Exception {
-            eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext()));
+            install("crossfade");
+        }
+
+        void install(String mode) throws Exception {
+            eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext(), mode));
         }
 
         void replaceCover() throws Exception {
@@ -256,33 +260,35 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
-    @Test public void nativeBackgroundCrossfadesImageSourcesWithoutCloningOrChangingNativeStyle() throws Exception {
-        try (Fixture f = new Fixture("6.5.0", true)) {
-            f.install();
-            f.await(READY,"true");
-            f.eval("(function(){window.bg=document.querySelector('.np-bgnd>div');"
-                    + "window.oldBg=getComputedStyle(window.bg).backgroundImage;return true;})()");
-            f.replaceCover();
-            f.await(MASKED,"true");
-            assertEquals("true",f.eval("window.bg.hasAttribute('data-lyrion-bg-hold')"
-                    + "&&getComputedStyle(window.bg).backgroundImage===window.oldBg"
-                    + "&&window.bg.style.backgroundImage.indexOf('slow.png')>=0"
-                    + "&&window.bg.parentNode.children.length===1"));
-            f.release.countDown();
-            f.await(MASKED,"false");
-            f.await("window.__lyrionCoverTransition.backgroundFades","1");
-            f.await("getComputedStyle(window.bg).backgroundImage.indexOf('cross-fade(')>=0","true");
-            assertEquals("true",f.eval("window.bg.hasAttribute('data-lyrion-bg-hold')"
-                    + "&&getComputedStyle(window.bg).backgroundImage.indexOf('slow.png')>=0"
-                    + "&&window.bg.parentNode.children.length===1"
-                    + "&&getComputedStyle(window.bg).opacity==='1'"
-                    + "&&getComputedStyle(window.bg).filter==='blur(4px)'"));
-            f.await(OVERLAY,"false");
-            assertEquals("true",f.eval("window.bg===document.querySelector('.np-bgnd>div')"
-                    + "&&!window.bg.hasAttribute('data-lyrion-bg-hold')"
-                    + "&&!window.bg.hasAttribute('data-lyrion-bg-phase')"
-                    + "&&getComputedStyle(window.bg).opacity==='1'"
-                    + "&&getComputedStyle(window.bg).filter==='blur(4px)'"));
+    @Test public void nativeBackgroundModesAndReuse() throws Exception {
+        for (String mode : new String[]{"none", "sync", "dim"}) {
+            try (Fixture f = new Fixture("6.5.0", true)) {
+                f.install();
+                f.await(READY, "true");
+                // Reinstall on the same document, as when returning from Settings.
+                f.install(mode);
+                f.await("window.__lyrionCoverTransition.backgroundMode", "\"" + mode + "\"");
+                f.await(READY, "true");
+                f.eval("window.oldBackground=getComputedStyle(document.querySelector('.np-bgnd>div')).backgroundImage");
+                f.replaceCover();
+                f.await(MASKED, "true");
+                assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
+                assertEquals("false", f.eval("document.querySelector('.np-bgnd>div').hasAttribute('data-lyrion-visual-wait')"));
+                assertEquals("none".equals(mode) ? "false" : "true", f.eval(
+                        "document.querySelector('.np-bgnd>div').hasAttribute('data-lyrion-bg-hold')"));
+                assertEquals("none".equals(mode) ? "false" : "true", f.eval(
+                        "getComputedStyle(document.querySelector('.np-bgnd>div')).backgroundImage===window.oldBackground"));
+                f.release.countDown();
+                f.await(MASKED, "false");
+                if ("dim".equals(mode)) {
+                    f.await("!!document.querySelector('[data-lyrion-visual-overlay=dimming]')", "true");
+                    assertEquals("\"none\"",f.eval("getComputedStyle(document.querySelector('[data-lyrion-visual-overlay=dimming]')).filter"));
+                }
+                f.await("!!document.querySelector('[data-lyrion-bg-hold]')", "false");
+                f.await(OVERLAY, "false");
+                assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait],[data-lyrion-bg-hold]')"));
+                assertEquals("true", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).backgroundImage.indexOf('slow.png')>=0"));
+            }
         }
     }
 
@@ -300,10 +306,8 @@ public final class CoverTransitionSmokeTest {
             assertEquals("\"Old track\"", f.eval(
                     "document.querySelector('[data-lyrion-visual-overlay=text] .np-title').textContent"));
             assertEquals("\"hidden\"", f.eval("getComputedStyle(document.getElementById('np-track-info')).visibility"));
-            // Native background stays visible and is never cloned.
-            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
-            assertEquals("\"visible\"", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).visibility"));
-            assertEquals("false", f.eval("document.querySelector('.np-bgnd>div').hasAttribute('data-lyrion-visual-wait')"));
+            assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
+            assertEquals("\"hidden\"", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).visibility"));
             assertEquals("\"3:42\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-pos').textContent"));
             assertEquals("\"4:12\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-duration').textContent"));
             assertEquals("\"FLAC 44.1 kHz 1 / 8\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-tech').textContent"));
@@ -373,7 +377,6 @@ public final class CoverTransitionSmokeTest {
             f.await(MASKED, "true");
             f.eval("document.querySelector('img.np-cover').className='future-cover'");
             f.await(STATUS, "\"unsupported-dom\"");
-            assertEquals("false",f.eval("!!document.querySelector('[data-lyrion-bg-hold],[data-lyrion-bg-phase]')"));
             assertEquals("false", f.eval(MASKED));
             assertEquals("false", f.eval(OVERLAY));
             assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait]')"));
