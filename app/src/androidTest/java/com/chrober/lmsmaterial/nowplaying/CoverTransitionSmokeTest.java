@@ -216,6 +216,46 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
+    @Test public void wrappedArtistRetainsInlineTypographyAndLineSpacing() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            // Model the Material 6.5.0 artist HTML: smaller context prefix,
+            // followed by a long linked artist rendered on several lines.
+            // Unitless line-height reproduces inheritance of different sizes.
+            f.eval("(function(){var s=document.createElement('style');"
+                    + "s.textContent='#np-track-info .np-text-landscape{font:18px/1.5 sans-serif!important}"
+                    + "#np-track-info .ext-details{font-size:75%;opacity:.6}"
+                    + "#np-track-info .link-item{font-size:100%;line-height:1.5}';"
+                    + "document.head.appendChild(s);"
+                    + "document.querySelector('#np-track-info .np-text-landscape').innerHTML="
+                    + "'<obj class=ext-details>von</obj> <obj class=link-item>Carlos Santana &amp; Mahavishnu John McLaughlin</obj>';"
+                    + "return true;})()");
+            f.install();
+            f.await(READY, "true");
+            String measure="(function(selector){var e=document.querySelector(selector);"
+                    + "var p=e.getBoundingClientRect(),r=document.createRange(),rows=[];"
+                    + "r.selectNodeContents(e);var rs=r.getClientRects();"
+                    + "for(var i=0;i<rs.length;i++)rows.push([Math.round(rs[i].left-p.left),"
+                    + "Math.round(rs[i].top-p.top),Math.round(rs[i].width),Math.round(rs[i].height)]);"
+                    + "return JSON.stringify(rows);})";
+            String before=f.eval(measure+"('#np-track-info .link-item')");
+            assertEquals("true",f.eval("(function(){var r=document.createRange();"
+                    + "r.selectNodeContents(document.querySelector('#np-track-info .link-item'));"
+                    + "return r.getClientRects().length>1;})()"));
+            String metrics="(function(selector){var e=document.querySelector(selector),s=getComputedStyle(e);"
+                    + "return JSON.stringify([s.fontSize,s.lineHeight,s.letterSpacing,s.verticalAlign,s.opacity]);})";
+            String prefixBefore=f.eval(metrics+"('#np-track-info .ext-details')");
+            String artistBefore=f.eval(metrics+"('#np-track-info .link-item')");
+            f.replaceCover();
+            f.await(MASKED,"true");
+            assertEquals(prefixBefore,f.eval(metrics+"('[data-lyrion-visual-overlay=text] .ext-details')"));
+            assertEquals(artistBefore,f.eval(metrics+"('[data-lyrion-visual-overlay=text] .link-item')"));
+            assertEquals("The outgoing artist must retain its actual wrapped line boxes",
+                    before,f.eval(measure+"('[data-lyrion-visual-overlay=text] .link-item')"));
+            f.release.countDown();
+            f.await(OVERLAY,"false");
+        }
+    }
+
     @Test public void delayedReplacementKeepsOldArtworkUntilNewImageIsReady() throws Exception {
         try (Fixture f = new Fixture("6.5.0", true)) {
             f.install();

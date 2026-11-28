@@ -138,11 +138,33 @@
             if(v)node.style.setProperty(k,v,'important');
         }
     }
+    // Computed line-height is an absolute length in Chromium even if the
+    // original inherited value was a unitless multiplier. Freezing only the
+    // paragraph would change inheritance for nested, differently sized text
+    // (Material's <obj class="ext-details"> and <obj class="link-item">).
+    // Freeze the complete inline typography before moving the clone.
+    var textMetrics=['font-family','font-size','font-weight','font-style',
+        'font-stretch','font-variant','font-kerning','font-feature-settings',
+        'font-variant-ligatures','font-variant-numeric','line-height',
+        'letter-spacing','word-spacing','text-align','text-indent',
+        'text-transform','white-space','overflow-wrap','word-wrap','word-break',
+        'direction','unicode-bidi','vertical-align','tab-size',
+        '-webkit-text-size-adjust','text-size-adjust'];
+    function freezeInlineTypography(original,clone) {
+        var originals=original.querySelectorAll('*'), copies=clone.querySelectorAll('*');
+        for(var i=0;i<originals.length;i++){
+            var css=getComputedStyle(originals[i]);
+            copyComputed(copies[i],css,textMetrics);
+            copyComputed(copies[i],css,['display','color','opacity',
+                'text-decoration-line','text-decoration-style','text-decoration-color']);
+        }
+    }
     function freezeTextLayout(original, clone, bounds) {
         // A fixed-position clone is no longer the native flex item. Its
         // paragraph margins can collapse/reflow differently. Capture the
         // actual rendered boxes, including gaps and wrapping widths, instead
         // of attempting to recreate Material's responsive spacing rules.
+        freezeInlineTypography(original,clone);
         for (var i=0;i<original.children.length;i++) {
             var child=original.children[i], copy=clone.children[i];
             var r=child.getBoundingClientRect(), css=getComputedStyle(child);
@@ -178,6 +200,8 @@
         // a zero rectangle. Never resurrect disabled display options.
         var clone=markClone(node.cloneNode(true),'extra-text');
         stripIds(clone);
+        freezeInlineTypography(node,clone);
+        copyComputed(clone,css,textMetrics);
         copyComputed(clone,css,['display','font-family','font-size','font-weight','font-style',
             'line-height','letter-spacing','word-spacing','text-align','white-space','word-wrap',
             'word-break','color','padding-top','padding-right','padding-bottom','padding-left',
@@ -205,6 +229,7 @@
         stripIds(text);
         // Keep the original text's exact rectangle and styling while Vue
         // freely updates the real element beneath it.
+        copyComputed(text,css,textMetrics);
         copyComputed(text,css,['box-sizing','text-align','font-family','font-size',
             'font-weight','line-height','color','overflow-x','overflow-y']);
         text.style.setProperty('position','fixed','important');
