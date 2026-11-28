@@ -210,7 +210,7 @@ public final class CoverTransitionSmokeTest {
                     "document.querySelector('[data-lyrion-visual-overlay=text]').children[2].textContent"));
             f.release.countDown();
             f.await(OVERLAY, "false");
-            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait]')"));
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay]:not([data-lyrion-visual-overlay=background-current]),[data-lyrion-visual-wait]')"));
             assertEquals("\"static\"", f.eval(
                     "getComputedStyle(document.querySelector('#np-track-info .np-title')).position"));
         }
@@ -256,6 +256,28 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
+    @Test public void backgroundDoesNotSwitchRenderingAtTransitionBoundaries() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.install();
+            f.await(READY,"true");
+            assertEquals("true",f.eval("(function(){window.oldBg=document.querySelector('[data-lyrion-visual-overlay=background-current]');"
+                    + "return !!window.oldBg&&getComputedStyle(window.oldBg).filter==='none';})()"));
+            f.replaceCover();
+            f.await(MASKED,"true");
+            assertEquals("true",f.eval("window.oldBg===document.querySelector('[data-lyrion-visual-overlay=background]')"));
+            f.release.countDown();
+            f.await(MASKED,"false");
+            assertEquals("true",f.eval("(function(){window.newBg=document.querySelector('[data-lyrion-visual-overlay=background-incoming]');return !!window.newBg;})()"));
+            f.await(OVERLAY,"false");
+            assertEquals("true",f.eval("window.newBg===document.querySelector('[data-lyrion-visual-overlay=background-current]')"));
+            assertEquals("false",f.eval("document.documentElement.contains(window.oldBg)"));
+            assertEquals("\"hidden\"",f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).visibility"));
+            f.eval("document.querySelector('.np-bgnd>div').className='np-bgnd-cover-none'");
+            f.await("!!document.querySelector('[data-lyrion-visual-overlay=background-current]')","false");
+            assertEquals("false",f.eval("!!document.querySelector('[data-lyrion-background-held]')"));
+        }
+    }
+
     @Test public void delayedReplacementKeepsOldArtworkUntilNewImageIsReady() throws Exception {
         try (Fixture f = new Fixture("6.5.0", true)) {
             f.install();
@@ -271,6 +293,7 @@ public final class CoverTransitionSmokeTest {
                     "document.querySelector('[data-lyrion-visual-overlay=text] .np-title').textContent"));
             assertEquals("\"hidden\"", f.eval("getComputedStyle(document.getElementById('np-track-info')).visibility"));
             assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
+            assertEquals("true", f.eval("document.querySelector('.np-bgnd>div').hasAttribute('data-lyrion-background-held')"));
             assertEquals("\"none\"", f.eval("getComputedStyle(document.querySelector('[data-lyrion-visual-overlay=background]')).filter"));
             assertEquals("\"hidden\"", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).visibility"));
             assertEquals("\"3:42\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-pos').textContent"));
@@ -294,7 +317,9 @@ public final class CoverTransitionSmokeTest {
             assertEquals("false", f.eval("document.getElementById('pos-slider').hasAttribute('data-lyrion-text-fade')"));
             f.await(OVERLAY, "false");
             assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-text-fade]')"));
-            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait]')"));
+            assertEquals("1", f.eval("document.querySelectorAll('[data-lyrion-visual-overlay=background-current]').length"));
+            assertEquals("\"hidden\"", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).visibility"));
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay]:not([data-lyrion-visual-overlay=background-current]),[data-lyrion-visual-wait]')"));
             f.await(READY, "true");
             assertEquals("\"active\"", f.eval(STATUS));
             assertEquals("\"visible\"", f.eval(
@@ -327,7 +352,7 @@ public final class CoverTransitionSmokeTest {
             f.await(READY, "true");
             f.eval("document.querySelector('#np-track-info .np-title').textContent='Same album'");
             f.await("document.querySelector('#np-track-info .np-title').textContent", "\"Same album\"");
-            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait]')"));
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay]:not([data-lyrion-visual-overlay=background-current]),[data-lyrion-visual-wait]')"));
             f.replaceCover();
             f.await(MASKED, "true");
             assertEquals("\"Same album\"", f.eval(
@@ -345,9 +370,10 @@ public final class CoverTransitionSmokeTest {
             f.await(MASKED, "true");
             f.eval("document.querySelector('img.np-cover').className='future-cover'");
             f.await(STATUS, "\"unsupported-dom\"");
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-background-held],[data-lyrion-visual-overlay=background-current]')"));
             assertEquals("false", f.eval(MASKED));
             assertEquals("false", f.eval(OVERLAY));
-            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait]')"));
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay]:not([data-lyrion-visual-overlay=background-current]),[data-lyrion-visual-wait]')"));
             assertEquals("\"visible\"", f.eval(
                     "getComputedStyle(document.querySelector('img.future-cover')).visibility"));
             f.release.countDown();

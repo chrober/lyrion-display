@@ -3,7 +3,8 @@
  * Keep a detached snapshot of the last fully loaded foreground cover and its
  * matching track text/background. On the same Vue DOM update, hold the old
  * visual state until the new cover decodes; fade old text out and live new
- * text in together with both covers. Native rendering is unchanged between transitions. ES5-compatible.
+ * text in together with both covers. A consistent pre-rasterized background
+ * remains visible between transitions. ES5-compatible.
  */
 (function () {
     'use strict';
@@ -11,10 +12,10 @@
     var state = window.__lyrionCoverTransition = {status: 'checking', ready: false, backgroundMode:'native', rasterTransitions:0};
     var observer, retryTimer, loadTimer, fadeTimer, frame, style, waitingImage, listeningImage;
     var app, parent, image, source, previous, overlay, visualOverlay;
-    var serial = 0, stopped = false, rasterCache = null;
+    var serial = 0, stopped = false, rasterCache = null, currentBackground = null;
     var WAIT = 'data-lyrion-cover-wait', OVERLAY = 'data-lyrion-cover-overlay';
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
-    var TEXT_FADE = 'data-lyrion-text-fade';
+    var TEXT_FADE = 'data-lyrion-text-fade', BG_HELD = 'data-lyrion-background-held';
     var duration = 1500, loadLimit = 8000;
 
     function report(status) {
@@ -55,6 +56,7 @@
         window.removeEventListener('pagehide', onPageHide);
         cancelPending();
         removeOverlay();
+        clearBackground();
         if (style && style.parentNode) style.parentNode.removeChild(style);
         previous = null;
         rasterCache=null;
@@ -305,6 +307,35 @@
         layer.style.backgroundImage='url("'+raster.data+'")';
         return layer;
     }
+    // Keep exactly the same raster visible before, during and after a fade.
+    // Do not switch back to Material's differently filtered image at cleanup.
+    function clearBackground() {
+        if(currentBackground){
+            var old=currentBackground;
+            old.parts.bg.removeAttribute(BG_HELD);
+            if(old.layer.parentNode)old.layer.parentNode.removeChild(old.layer);
+            currentBackground=null;
+        }
+        state.backgroundMode='native';
+    }
+    function setBackground(parts,raster,layer) {
+        if(!raster){clearBackground();return;}
+        if(!layer && currentBackground && currentBackground.parts.bg===parts.bg &&
+            currentBackground.raster.key===raster.key)return;
+        if(!layer)layer=rasterLayer(raster,'background-current');
+        var old=currentBackground;
+        if(!layer.parentNode)parts.bgParent.appendChild(layer);
+        layer.setAttribute(VISUAL_OVERLAY,'background-current');
+        layer.style.transition='none';
+        layer.style.opacity='1';
+        parts.bg.setAttribute(BG_HELD,'');
+        currentBackground={parts:parts,raster:raster,layer:layer};
+        if(old && old.layer!==layer){
+            if(old.parts.bg!==parts.bg)old.parts.bg.removeAttribute(BG_HELD);
+            if(old.layer.parentNode)old.layer.parentNode.removeChild(old.layer);
+        }
+        state.backgroundMode='raster';
+    }
     function captureVisual(img) {
         var parts=visualParts(img);
         if (!parts) return null;
@@ -326,7 +357,7 @@
         text.style.setProperty('box-sizing','border-box','important');
         freezeTextLayout(t,text,r);
         var raster=rasterBackground(img,parts);
-        var bg=rasterLayer(raster,'background');
+        var bg=null;
         var extras=[];
         for(var i=0;i<parts.extra.length;i++){
             var extra=captureExtra(parts.extra[i]);
@@ -355,9 +386,6 @@
         }
         for(var j=0;j<v.masked.length;j++)v.masked[j].removeAttribute(VISUAL_WAIT);
         v.masked=[];
-        // Keep the native filtered background hidden until both raster
-        // layers have finished fading; otherwise use the native background.
-        if(!v.incomingBg)v.parts.bg.removeAttribute(VISUAL_WAIT);
         v.text.style.opacity='0';
         for(var k=0;k<v.extras.length;k++)v.extras[k].clone.style.opacity='0';
     }
@@ -366,14 +394,23 @@
         var v=visualOverlay;
         for(var i=0;i<v.masked.length;i++)v.masked[i].removeAttribute(VISUAL_WAIT);
         for(var j=0;j<v.fading.length;j++)v.fading[j].removeAttribute(TEXT_FADE);
-        v.parts.bg.removeAttribute(VISUAL_WAIT);
+        // Promote the exact incoming layer, without replacing its image.
+        if(v.incomingBg && v.incomingRaster)
+            setBackground(v.parts,v.incomingRaster,v.incomingBg);
+        else if(v.bg && currentBackground && v.bg===currentBackground.layer) {
+            v.bg.style.transition='none';
+            v.bg.style.opacity='1';
+            v.bg.setAttribute(VISUAL_OVERLAY,'background-current');
+        }
         if(v.text.parentNode)v.text.parentNode.removeChild(v.text);
         for(var k=0;k<v.extras.length;k++){
             var clone=v.extras[k].clone;
             if(clone.parentNode)clone.parentNode.removeChild(clone);
         }
-        if(v.bg && v.bg.parentNode)v.bg.parentNode.removeChild(v.bg);
-        if(v.incomingBg && v.incomingBg.parentNode)v.incomingBg.parentNode.removeChild(v.incomingBg);
+        if(v.bg && v.bg.parentNode && (!currentBackground||v.bg!==currentBackground.layer))
+            v.bg.parentNode.removeChild(v.bg);
+        if(v.incomingBg && v.incomingBg.parentNode && (!currentBackground||v.incomingBg!==currentBackground.layer))
+            v.incomingBg.parentNode.removeChild(v.incomingBg);
         visualOverlay=null;
     }
     function holdVisual(img) {
@@ -391,12 +428,13 @@
             extra.parent.appendChild(extra.clone);
         }
         maskText(v,parts);
-        if (v.bg) {
+        if(currentBackground && currentBackground.parts.bg===parts.bg &&
+            parts.bg.classList.contains('np-bgnd-cover')){
+            v.bg=currentBackground.layer;
+            v.bg.setAttribute(VISUAL_OVERLAY,'background');
             v.bg.style.transition='none';
             v.bg.style.opacity='1';
-            parts.bgParent.appendChild(v.bg);
-            parts.bg.setAttribute(VISUAL_WAIT,'');
-        }
+        }else clearBackground();
         return true;
     }
     function geometry(img) {
@@ -463,24 +501,28 @@
             cancelPending();
             previous=next;
             state.ready=true;
-            if (!overlay) return;
+            if (!overlay) {
+                setBackground(next.visual.parts,next.visual.raster);
+                return;
+            }
             var old=overlay, bg=visualOverlay && visualOverlay.bg;
-            state.backgroundMode='native';
             // Both background layers are unfiltered raster images. If the
             // incoming raster is not supported, immediately restore native
             // background (variant B) without affecting the other fades.
             var v=visualOverlay, transition='opacity '+duration+'ms ease-in-out';
             if(bg && next.visual.raster){
-                v.incomingBg=rasterLayer(next.visual.raster,'background-incoming');
+                v.incomingRaster=next.visual.raster;
+                v.incomingBg=rasterLayer(v.incomingRaster,'background-incoming');
                 v.parts.bgParent.insertBefore(v.incomingBg,bg);
                 state.backgroundMode='raster';
                 state.rasterTransitions++;
 
-            }else if(bg){
-                state.backgroundMode='native';
-                if(bg.parentNode)bg.parentNode.removeChild(bg);
+            }else{
+                // Unsupported/missing background: do not leave an old raster
+                // visible. If only the outgoing raster was missing, install
+                // the new one directly (there is no compatible pair to fade).
+                setBackground(next.visual.parts,next.visual.raster);
                 v.bg=null;bg=null;
-                v.parts.bg.removeAttribute(VISUAL_WAIT);
             }
             old.style.transition=transition;
             if(bg)bg.style.transition=transition;
@@ -525,7 +567,7 @@
             var url=next.getAttribute('src'), p=next.parentNode;
             if (parent && p!==parent && !force) { disable('changed-layout'); return; }
             if (!normal(next)) {
-                cancelPending(); removeOverlay(); previous=null;
+                cancelPending(); removeOverlay(); clearBackground(); previous=null;
                 image=null; parent=p; source=null; state.ready=false;
                 return;
             }
@@ -555,6 +597,7 @@
                     var visual=captureVisual(next);
                     if(!visual){disable('unsupported-dom');return;}
                     previous.visual=visual;
+                    if(!visualOverlay)setBackground(visual.parts,visual.raster);
                 }
                 return;
             }
@@ -569,7 +612,7 @@
             onLoad();
         } catch(e) { disable('render-fallback'); }
     }
-    function onResize() { rasterCache=null; sync(true); }
+    function onResize() { rasterCache=null; removeOverlay(); clearBackground(); sync(true); }
     function relevant(records) {
         var parts=previous && previous.visual ? previous.visual.parts : (image && visualParts(image));
         for (var i=0;i<records.length;i++) {
@@ -614,7 +657,7 @@
             if (!first) { disable('unsupported-dom'); return; }
             parent=first.parentNode;
             style=document.createElement('style');
-            style.textContent='img['+WAIT+'],['+VISUAL_WAIT+']{visibility:hidden!important;}'+
+            style.textContent='img['+WAIT+'],['+VISUAL_WAIT+'],['+BG_HELD+']{visibility:hidden!important;}'+
                 '@keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
                 '['+TEXT_FADE+']{animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}';
             document.head.appendChild(style);
