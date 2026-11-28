@@ -8,17 +8,14 @@
 (function () {
     'use strict';
     if (window.__lyrionCoverTransition) return window.__lyrionCoverTransition.status;
-    var state = window.__lyrionCoverTransition = {status: 'checking', ready: false};
+    var state = window.__lyrionCoverTransition = {status: 'checking', ready: false, backgroundMode:'native', rasterTransitions:0};
     var observer, retryTimer, loadTimer, fadeTimer, frame, style, waitingImage, listeningImage;
     var app, parent, image, source, previous, overlay, visualOverlay;
-    var serial = 0, stopped = false;
+    var serial = 0, stopped = false, rasterCache = null;
     var WAIT = 'data-lyrion-cover-wait', OVERLAY = 'data-lyrion-cover-overlay';
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
     var TEXT_FADE = 'data-lyrion-text-fade';
     var duration = 1500, loadLimit = 8000;
-    // Diagnostic variant B: keep Material's native background, but never
-    // create a second GPU-filtered background layer or mask the native one.
-    var crossfadeBackground = false;
 
     function report(status) {
         state.status = status;
@@ -60,6 +57,7 @@
         removeOverlay();
         if (style && style.parentNode) style.parentNode.removeChild(style);
         previous = null;
+        rasterCache=null;
         state.ready = false;
         report(reason);
     }
@@ -224,6 +222,89 @@
         clone.style.setProperty('max-height','none','important');
         return {node:node,clone:clone,parent:node.parentNode};
     }
+    // Diagnostic C: use bounded CPU-rasterized, already blurred artwork
+    // instead of duplicating Material's GPU-filtered background. No additional
+    // server request, no CSS filters on either temporary background layer.
+    function absoluteUrl(url) {
+        var a=document.createElement('a');a.href=url;return a.href;
+    }
+    function blurPass(input,output,w,h,r,horizontal) {
+        var lines=horizontal?h:w,len=horizontal?w:h;
+        for(var y=0;y<lines;y++){
+            var sum=[0,0,0,0], windowSize=2*r+1;
+            function offset(x){
+                x=Math.max(0,Math.min(len-1,x));
+                return 4*(horizontal?y*w+x:x*w+y);
+            }
+            for(var k=-r;k<=r;k++){
+                var a=offset(k);
+                for(var ch=0;ch<4;ch++)sum[ch]+=input[a+ch];
+            }
+            for(var x=0;x<len;x++){
+                var o=offset(x), first=offset(x-r), last=offset(x+r+1);
+                for(var c=0;c<4;c++){
+                    output[o+c]=Math.round(sum[c]/windowSize);
+                    sum[c]+=input[last+c]-input[first+c];
+                }
+            }
+        }
+    }
+    function rasterBackground(img,parts) {
+        try {
+            var b=parts.bg, css=getComputedStyle(b);
+            if(!b.classList.contains('np-bgnd-cover') ||
+                getComputedStyle(parts.bgParent).display==='none' ||
+                !img.complete || !img.naturalWidth || !img.naturalHeight)return null;
+            var match=/^url\((?:"([^"]*)"|'([^']*)'|([^)]*))\)$/.exec(css.backgroundImage);
+            if(!match || absoluteUrl(match[1]||match[2]||match[3])!==absoluteUrl(img.currentSrc||img.src))return null;
+            if(css.backgroundSize!=='cover' || css.backgroundPosition!=='50% 0%')return null;
+            var r=b.getBoundingClientRect(), width=r.width||r.right-r.left,height=r.height||r.bottom-r.top;
+            if(width<=0||height<=0)return null;
+            var filter=css.filter||css.webkitFilter||'none',
+                blur=/blur\(([\d.]+)px\)/.exec(filter),
+                sat=/saturate\(([\d.]+)\)/.exec(filter);
+            if(filter!=='none' && filter.replace(/blur\([\d.]+px\)|saturate\([\d.]+\)/g,'').trim())return null;
+            var shadow=/rgba?\([^)]*\)/.exec(css.boxShadow), tint=shadow?shadow[0]:null;
+            var key=[img.src,width,height,r.left,r.top,filter,css.boxShadow,css.backgroundColor].join('|');
+            if(rasterCache&&rasterCache.key===key)return rasterCache;
+            var scale=Math.min(1,192/Math.max(width,height)),w=Math.max(1,Math.round(width*scale)),
+                h=Math.max(1,Math.round(height*scale)),c=document.createElement('canvas');
+            c.width=w;c.height=h;
+            var ctx=c.getContext('2d',{willReadFrequently:true});
+            if(!ctx)return null;
+            ctx.fillStyle=css.backgroundColor;ctx.fillRect(0,0,w,h);
+            var fit=Math.max(w/img.naturalWidth,h/img.naturalHeight),iw=img.naturalWidth*fit,ih=img.naturalHeight*fit;
+            ctx.drawImage(img,(w-iw)/2,0,iw,ih);
+            // Material applies the inset shadow before its saturation/blur.
+            if(tint){ctx.fillStyle=tint;ctx.fillRect(0,0,w,h);}
+            var pixels=ctx.getImageData(0,0,w,h), d=pixels.data, saturation=sat?Number(sat[1]):1;
+            if(saturation!==1)for(var i=0;i<d.length;i+=4){
+                var lum=.213*d[i]+.715*d[i+1]+.072*d[i+2];
+                for(var ch=0;ch<3;ch++)d[i+ch]=lum+(d[i+ch]-lum)*saturation;
+            }
+            var radius=blur?Math.max(1,Math.min(16,Math.round(Number(blur[1])*scale*width/b.offsetWidth))):0;
+            if(radius){
+                var temp=new Uint8ClampedArray(d.length);
+                for(var pass=0;pass<3;pass++){blurPass(d,temp,w,h,radius,true);blurPass(temp,d,w,h,radius,false);}
+            }
+            ctx.putImageData(pixels,0,0);
+            var data=c.toDataURL('image/png');c.width=0;c.height=0;
+            rasterCache={key:key,data:data,left:r.left,top:r.top,width:width,height:height};
+            return rasterCache;
+        }catch(e){return null;} // CORS, old WebView or unexpected CSS: native background.
+    }
+    function rasterLayer(raster,kind) {
+        if(!raster)return null;
+        var layer=markClone(document.createElement('div'),kind);
+        layer.style.cssText='position:fixed;pointer-events:none;opacity:1;transition:none;'+
+            'margin:0;padding:0;border:0;filter:none;-webkit-filter:none;'+
+            'backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none;'+
+            'background-size:100% 100%;background-repeat:no-repeat;';
+        layer.style.left=raster.left+'px';layer.style.top=raster.top+'px';
+        layer.style.width=raster.width+'px';layer.style.height=raster.height+'px';
+        layer.style.backgroundImage='url("'+raster.data+'")';
+        return layer;
+    }
     function captureVisual(img) {
         var parts=visualParts(img);
         if (!parts) return null;
@@ -244,26 +325,14 @@
         text.style.setProperty('margin','0','important');
         text.style.setProperty('box-sizing','border-box','important');
         freezeTextLayout(t,text,r);
-        var bg=null, bcss=getComputedStyle(parts.bg);
-        if (crossfadeBackground && parts.bg.classList.contains('np-bgnd-cover') &&
-            bcss.backgroundImage!=='none' && getComputedStyle(parts.bgParent).display!=='none') {
-            bg=markClone(parts.bg.cloneNode(false),'background');
-            stripIds(bg);
-            // Copy the already-used CSS URL and actual computed layout/filter
-            // because Material's geometry rules target only its first child.
-            // No explicit preload request; browser cache policy still applies.
-            copyComputed(bg,bcss,['position','top','left','right','bottom','width','height',
-                'box-sizing','margin-top','margin-left','margin-right','margin-bottom',
-                'background-image','background-color','background-size','background-repeat',
-                'background-position','filter','-webkit-filter','transform','transform-origin',
-                'box-shadow','overflow','backdrop-filter','-webkit-backdrop-filter']);
-        }
+        var raster=rasterBackground(img,parts);
+        var bg=rasterLayer(raster,'background');
         var extras=[];
         for(var i=0;i<parts.extra.length;i++){
             var extra=captureExtra(parts.extra[i]);
             if(extra)extras.push(extra);
         }
-        return {parts:parts,text:text,bg:bg,extras:extras,masked:[],fading:[],
+        return {parts:parts,text:text,bg:bg,raster:raster,incomingBg:null,extras:extras,masked:[],fading:[],
             scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
     }
     function maskText(v,parts) {
@@ -286,7 +355,9 @@
         }
         for(var j=0;j<v.masked.length;j++)v.masked[j].removeAttribute(VISUAL_WAIT);
         v.masked=[];
-        v.parts.bg.removeAttribute(VISUAL_WAIT);
+        // Keep the native filtered background hidden until both raster
+        // layers have finished fading; otherwise use the native background.
+        if(!v.incomingBg)v.parts.bg.removeAttribute(VISUAL_WAIT);
         v.text.style.opacity='0';
         for(var k=0;k<v.extras.length;k++)v.extras[k].clone.style.opacity='0';
     }
@@ -302,6 +373,7 @@
             if(clone.parentNode)clone.parentNode.removeChild(clone);
         }
         if(v.bg && v.bg.parentNode)v.bg.parentNode.removeChild(v.bg);
+        if(v.incomingBg && v.incomingBg.parentNode)v.incomingBg.parentNode.removeChild(v.incomingBg);
         visualOverlay=null;
     }
     function holdVisual(img) {
@@ -323,8 +395,8 @@
             v.bg.style.transition='none';
             v.bg.style.opacity='1';
             parts.bgParent.appendChild(v.bg);
+            parts.bg.setAttribute(VISUAL_WAIT,'');
         }
-        if(crossfadeBackground)parts.bg.setAttribute(VISUAL_WAIT,'');
         return true;
     }
     function geometry(img) {
@@ -393,8 +465,23 @@
             state.ready=true;
             if (!overlay) return;
             var old=overlay, bg=visualOverlay && visualOverlay.bg;
-            // Start all artwork and text fades in the same frame.
+            state.backgroundMode='native';
+            // Both background layers are unfiltered raster images. If the
+            // incoming raster is not supported, immediately restore native
+            // background (variant B) without affecting the other fades.
             var v=visualOverlay, transition='opacity '+duration+'ms ease-in-out';
+            if(bg && next.visual.raster){
+                v.incomingBg=rasterLayer(next.visual.raster,'background-incoming');
+                v.parts.bgParent.insertBefore(v.incomingBg,bg);
+                state.backgroundMode='raster';
+                state.rasterTransitions++;
+
+            }else if(bg){
+                state.backgroundMode='native';
+                if(bg.parentNode)bg.parentNode.removeChild(bg);
+                v.bg=null;bg=null;
+                v.parts.bg.removeAttribute(VISUAL_WAIT);
+            }
             old.style.transition=transition;
             if(bg)bg.style.transition=transition;
             v.text.style.transition=transition;
@@ -482,7 +569,7 @@
             onLoad();
         } catch(e) { disable('render-fallback'); }
     }
-    function onResize() { sync(true); }
+    function onResize() { rasterCache=null; sync(true); }
     function relevant(records) {
         var parts=previous && previous.visual ? previous.visual.parts : (image && visualParts(image));
         for (var i=0;i<records.length;i++) {

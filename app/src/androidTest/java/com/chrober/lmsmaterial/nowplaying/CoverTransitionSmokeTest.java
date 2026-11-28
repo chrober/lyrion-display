@@ -71,7 +71,7 @@ public final class CoverTransitionSmokeTest {
                         + "<style>.np-image-landscape{position:relative;width:120px;height:120px}"
                         + ".np-cover{width:120px;height:120px;object-fit:contain;opacity:1}"
                         + ".np-bgnd,.np-bgnd>div{position:fixed;top:0;left:0;width:180px;height:180px}"
-                        + ".np-bgnd-cover{background-size:cover;background-color:#222}"
+                        + ".np-bgnd-cover{background-size:cover;background-position:center top;background-color:#222;filter:blur(4px)}"
                         + ".np-landscape-track-info{display:flex;width:180px;height:120px}"
                         + ".np-landscape-track-info div{margin:auto;width:100%;max-height:100%;overflow:auto}"
                         + ".np-landscape-track-info p{margin:8px 4px!important;line-height:20px}"
@@ -99,7 +99,7 @@ public final class CoverTransitionSmokeTest {
                             page.countDown();
                         }
                         private WebResourceResponse intercept(String url) {
-                            if (!url.equals("https://cover.example.invalid/slow.png")) return null;
+                            if (!url.equals("https://example.invalid/slow.png")) return null;
                             requested.countDown();
                             try {
                                 if (!release.await(10, TimeUnit.SECONDS))
@@ -163,13 +163,13 @@ public final class CoverTransitionSmokeTest {
         void replaceCover() throws Exception {
             eval("(function(){var old=document.querySelector('img.np-cover');"
                     + "var next=old.cloneNode(false);"
-                    + "next.src='https://cover.example.invalid/slow.png';"
+                    + "next.src='https://example.invalid/slow.png';"
                     + "old.parentNode.replaceChild(next,old);"
                     + "document.querySelector('#np-track-info .np-title').textContent='New track';"
                     + "document.querySelector('.np-tech').textContent='MP3 2 / 8';"
                     + "document.querySelector('.np-pos').textContent='0:01';"
                     + "document.querySelector('.np-duration').textContent='5:00';"
-                    + "document.querySelector('.np-bgnd>div').style.backgroundImage='url(https://cover.example.invalid/slow.png)';"
+                    + "document.querySelector('.np-bgnd>div').style.backgroundImage='url(https://example.invalid/slow.png)';"
                     + "return true;})()");
             assertTrue("Replacement cover requested", requested.await(4, TimeUnit.SECONDS));
         }
@@ -270,16 +270,18 @@ public final class CoverTransitionSmokeTest {
             assertEquals("\"Old track\"", f.eval(
                     "document.querySelector('[data-lyrion-visual-overlay=text] .np-title').textContent"));
             assertEquals("\"hidden\"", f.eval("getComputedStyle(document.getElementById('np-track-info')).visibility"));
-            // Variant B: Material's native background is never masked or cloned.
-            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
-            assertEquals("\"visible\"", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).visibility"));
-            assertEquals("false", f.eval("document.querySelector('.np-bgnd>div').hasAttribute('data-lyrion-visual-wait')"));
+            assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
+            assertEquals("\"none\"", f.eval("getComputedStyle(document.querySelector('[data-lyrion-visual-overlay=background]')).filter"));
+            assertEquals("\"hidden\"", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).visibility"));
             assertEquals("\"3:42\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-pos').textContent"));
             assertEquals("\"4:12\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-duration').textContent"));
             assertEquals("\"FLAC 44.1 kHz 1 / 8\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-tech').textContent"));
             assertEquals("\"hidden\"", f.eval("getComputedStyle(document.querySelector('.np-pos:not([data-lyrion-visual-overlay])')).visibility"));
             f.release.countDown();
             f.await(MASKED, "false");
+            assertEquals("true", f.eval("(function(){var old=document.querySelector('[data-lyrion-visual-overlay=background]'),"
+                    + "next=document.querySelector('[data-lyrion-visual-overlay=background-incoming]');"
+                    + "return !!old&&!!next&&getComputedStyle(old).filter==='none'&&getComputedStyle(next).filter==='none';})()"));
             assertEquals("\"visible\"", f.eval("getComputedStyle(document.getElementById('np-track-info')).visibility"));
             assertEquals("\"New track\"", f.eval("document.querySelector('#np-track-info .np-title').textContent"));
             // The outgoing text and the live incoming text animate together.

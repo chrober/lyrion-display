@@ -1,10 +1,10 @@
-# Diagnostic variant B: native background, no background crossfade
+# Diagnostic variant C: pre-rasterized background crossfade
 
-This isolated build is based on 7d7d280. Keep Show background image enabled for the comparison. The adapter does not create, hide, or animate a background overlay; Material Skin's own background updates normally, potentially earlier than the foreground/text fade. The foreground and all track text retain the same 1500 ms animation. All other code and compatibility gates are unchanged. Compare repeated transitions into the known problematic track with the original signed RC and record the crash buffer if a crash occurs. Do not merge or publish this diagnostic variant.
+Based on the full crossfade baseline 7d7d280, with the original 1500 ms foreground and text transition unchanged. The background layers use a bounded 192-pixel-long-edge raster of the already decoded foreground artwork, with saturation, tint and approximate blur computed once in pixel data. The two temporary background layers are plain CSS images, with no CSS blur or backdrop filters. The native background is hidden during the transition and restored after it. Native fallback (variant B) applies if the artwork URL differs, CSS is unrecognized, readback is blocked, or a raster cannot be generated. No extra server image fetch. The approximation may differ visually from Material's original filter; compare on Fire TV before considering release. This is diagnostic only; not merged or published.
 
 # Experimental synchronized cover transition
 
-This is an experimental Lyrion Display 0.4.4 RC, not a public release.
+The following describes the original full crossfade baseline; the diagnostic variant C behavior above supersedes its background-layer description. This is an experimental Lyrion Display 0.4.4 RC, not a public release.
 
 - Allowlisted revision: **6.5.0**. Exact /np-only markers and expanded Now Playing cover, track-info and background DOM/CSS contracts are required. Unknown versions or structural changes fail closed, removing all temporary layers and visibility markers.
 - The previous foreground is a bounded canvas snapshot. The previous text and background are detached clones of the native visual elements. The background layer reuses the already displayed CSS image URL and computed filter/geometry; normal browser caching applies, no explicit preload request.
