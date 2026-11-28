@@ -1,22 +1,24 @@
 /* Experimental, fail-closed Material Skin 6.5.0 /np-only cover transition.
  * No Vue hooks, server preference changes or persistent client preferences.
  * Keep a detached snapshot of the last fully loaded foreground cover and its
- * matching track text/background. On the same Vue DOM update, hold the old
- * visual state until the new cover decodes; fade old text out and live new
- * text in together with both covers. A consistent pre-rasterized background
- * remains visible between transitions. ES5-compatible.
+ * matching track text. Hold the native background URL temporarily and fade
+ * its single native element out/in; no cloned or rasterized backgrounds.
+ * Native rendering is unchanged between transitions. ES5-compatible.
  */
 (function () {
     'use strict';
     if (window.__lyrionCoverTransition) return window.__lyrionCoverTransition.status;
-    var state = window.__lyrionCoverTransition = {status: 'checking', ready: false, backgroundMode:'native', rasterTransitions:0};
+    var state = window.__lyrionCoverTransition = {status: 'checking', ready: false, backgroundMode:'native', backgroundFades:0};
     var observer, retryTimer, loadTimer, fadeTimer, frame, style, waitingImage, listeningImage;
     var app, parent, image, source, previous, overlay, visualOverlay;
-    var serial = 0, stopped = false, rasterCache = null, currentBackground = null;
+    var serial = 0, stopped = false;
     var WAIT = 'data-lyrion-cover-wait', OVERLAY = 'data-lyrion-cover-overlay';
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
-    var TEXT_FADE = 'data-lyrion-text-fade', BG_HELD = 'data-lyrion-background-held';
+    var TEXT_FADE = 'data-lyrion-text-fade';
     var duration = 1500, loadLimit = 8000;
+    // Diagnostic E: one native background, two sequential 750ms fades.
+    var BG_HOLD='data-lyrion-bg-hold', BG_PHASE='data-lyrion-bg-phase';
+    var bgRule, bgFade=null;
 
     function report(status) {
         state.status = status;
@@ -45,6 +47,7 @@
         waitingImage = null;
         if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
         overlay = null;
+        clearBackgroundFade();
         clearVisualOverlay();
     }
     function disable(reason) {
@@ -56,10 +59,8 @@
         window.removeEventListener('pagehide', onPageHide);
         cancelPending();
         removeOverlay();
-        clearBackground();
         if (style && style.parentNode) style.parentNode.removeChild(style);
         previous = null;
-        rasterCache=null;
         state.ready = false;
         report(reason);
     }
@@ -224,118 +225,6 @@
         clone.style.setProperty('max-height','none','important');
         return {node:node,clone:clone,parent:node.parentNode};
     }
-    // Diagnostic C: use bounded CPU-rasterized, already blurred artwork
-    // instead of duplicating Material's GPU-filtered background. No additional
-    // server request, no CSS filters on either temporary background layer.
-    function absoluteUrl(url) {
-        var a=document.createElement('a');a.href=url;return a.href;
-    }
-    function blurPass(input,output,w,h,r,horizontal) {
-        var lines=horizontal?h:w,len=horizontal?w:h;
-        for(var y=0;y<lines;y++){
-            var sum=[0,0,0,0], windowSize=2*r+1;
-            function offset(x){
-                x=Math.max(0,Math.min(len-1,x));
-                return 4*(horizontal?y*w+x:x*w+y);
-            }
-            for(var k=-r;k<=r;k++){
-                var a=offset(k);
-                for(var ch=0;ch<4;ch++)sum[ch]+=input[a+ch];
-            }
-            for(var x=0;x<len;x++){
-                var o=offset(x), first=offset(x-r), last=offset(x+r+1);
-                for(var c=0;c<4;c++){
-                    output[o+c]=Math.round(sum[c]/windowSize);
-                    sum[c]+=input[last+c]-input[first+c];
-                }
-            }
-        }
-    }
-    function rasterBackground(img,parts) {
-        try {
-            var b=parts.bg, css=getComputedStyle(b);
-            if(!b.classList.contains('np-bgnd-cover') ||
-                getComputedStyle(parts.bgParent).display==='none' ||
-                !img.complete || !img.naturalWidth || !img.naturalHeight)return null;
-            var match=/^url\((?:"([^"]*)"|'([^']*)'|([^)]*))\)$/.exec(css.backgroundImage);
-            if(!match || absoluteUrl(match[1]||match[2]||match[3])!==absoluteUrl(img.currentSrc||img.src))return null;
-            if(css.backgroundSize!=='cover' || css.backgroundPosition!=='50% 0%')return null;
-            var r=b.getBoundingClientRect(), width=r.width||r.right-r.left,height=r.height||r.bottom-r.top;
-            if(width<=0||height<=0)return null;
-            var filter=css.filter||css.webkitFilter||'none',
-                blur=/blur\(([\d.]+)px\)/.exec(filter),
-                sat=/saturate\(([\d.]+)\)/.exec(filter);
-            if(filter!=='none' && filter.replace(/blur\([\d.]+px\)|saturate\([\d.]+\)/g,'').trim())return null;
-            var shadow=/rgba?\([^)]*\)/.exec(css.boxShadow), tint=shadow?shadow[0]:null;
-            var key=[img.src,width,height,r.left,r.top,filter,css.boxShadow,css.backgroundColor].join('|');
-            if(rasterCache&&rasterCache.key===key)return rasterCache;
-            var scale=Math.min(1,192/Math.max(width,height)),w=Math.max(1,Math.round(width*scale)),
-                h=Math.max(1,Math.round(height*scale)),c=document.createElement('canvas');
-            c.width=w;c.height=h;
-            var ctx=c.getContext('2d',{willReadFrequently:true});
-            if(!ctx)return null;
-            ctx.fillStyle=css.backgroundColor;ctx.fillRect(0,0,w,h);
-            var fit=Math.max(w/img.naturalWidth,h/img.naturalHeight),iw=img.naturalWidth*fit,ih=img.naturalHeight*fit;
-            ctx.drawImage(img,(w-iw)/2,0,iw,ih);
-            // Material applies the inset shadow before its saturation/blur.
-            if(tint){ctx.fillStyle=tint;ctx.fillRect(0,0,w,h);}
-            var pixels=ctx.getImageData(0,0,w,h), d=pixels.data, saturation=sat?Number(sat[1]):1;
-            if(saturation!==1)for(var i=0;i<d.length;i+=4){
-                var lum=.213*d[i]+.715*d[i+1]+.072*d[i+2];
-                for(var ch=0;ch<3;ch++)d[i+ch]=lum+(d[i+ch]-lum)*saturation;
-            }
-            var radius=blur?Math.max(1,Math.min(16,Math.round(Number(blur[1])*scale*width/b.offsetWidth))):0;
-            if(radius){
-                var temp=new Uint8ClampedArray(d.length);
-                for(var pass=0;pass<3;pass++){blurPass(d,temp,w,h,radius,true);blurPass(temp,d,w,h,radius,false);}
-            }
-            ctx.putImageData(pixels,0,0);
-            var data=c.toDataURL('image/png');c.width=0;c.height=0;
-            rasterCache={key:key,data:data,left:r.left,top:r.top,width:width,height:height};
-            return rasterCache;
-        }catch(e){return null;} // CORS, old WebView or unexpected CSS: native background.
-    }
-    function rasterLayer(raster,kind) {
-        if(!raster)return null;
-        var layer=markClone(document.createElement('div'),kind);
-        layer.style.cssText='position:fixed;pointer-events:none;opacity:1;transition:none;'+
-            'margin:0;padding:0;border:0;filter:none;-webkit-filter:none;'+
-            'backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none;'+
-            'background-size:100% 100%;background-repeat:no-repeat;';
-        layer.style.left=raster.left+'px';layer.style.top=raster.top+'px';
-        layer.style.width=raster.width+'px';layer.style.height=raster.height+'px';
-        layer.style.backgroundImage='url("'+raster.data+'")';
-        return layer;
-    }
-    // Keep exactly the same raster visible before, during and after a fade.
-    // Do not switch back to Material's differently filtered image at cleanup.
-    function clearBackground() {
-        if(currentBackground){
-            var old=currentBackground;
-            old.parts.bg.removeAttribute(BG_HELD);
-            if(old.layer.parentNode)old.layer.parentNode.removeChild(old.layer);
-            currentBackground=null;
-        }
-        state.backgroundMode='native';
-    }
-    function setBackground(parts,raster,layer) {
-        if(!raster){clearBackground();return;}
-        if(!layer && currentBackground && currentBackground.parts.bg===parts.bg &&
-            currentBackground.raster.key===raster.key)return;
-        if(!layer)layer=rasterLayer(raster,'background-current');
-        var old=currentBackground;
-        if(!layer.parentNode)parts.bgParent.appendChild(layer);
-        layer.setAttribute(VISUAL_OVERLAY,'background-current');
-        layer.style.transition='none';
-        layer.style.opacity='1';
-        parts.bg.setAttribute(BG_HELD,'');
-        currentBackground={parts:parts,raster:raster,layer:layer};
-        if(old && old.layer!==layer){
-            if(old.parts.bg!==parts.bg)old.parts.bg.removeAttribute(BG_HELD);
-            if(old.layer.parentNode)old.layer.parentNode.removeChild(old.layer);
-        }
-        state.backgroundMode='raster';
-    }
     function captureVisual(img) {
         var parts=visualParts(img);
         if (!parts) return null;
@@ -356,15 +245,78 @@
         text.style.setProperty('margin','0','important');
         text.style.setProperty('box-sizing','border-box','important');
         freezeTextLayout(t,text,r);
-        var raster=rasterBackground(img,parts);
-        var bg=null;
+        var bgImage=parts.bg.style.backgroundImage;
         var extras=[];
         for(var i=0;i<parts.extra.length;i++){
             var extra=captureExtra(parts.extra[i]);
             if(extra)extras.push(extra);
         }
-        return {parts:parts,text:text,bg:bg,raster:raster,incomingBg:null,extras:extras,masked:[],fading:[],
+        return {parts:parts,text:text,bgImage:bgImage,extras:extras,masked:[],fading:[],
             scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
+    }
+    function absoluteUrl(url) {
+        var a=document.createElement('a');a.href=url;return a.href;
+    }
+    function matchesArtwork(cssImage,url) {
+        if(!cssImage||!url)return false;
+        var match=/^url\((?:"([^"]*)"|'([^']*)'|([^)]*))\)$/.exec(cssImage);
+        return !!match && absoluteUrl(match[1]||match[2]||match[3])===absoluteUrl(url);
+    }
+    function clearBackgroundFade() {
+        var b=bgFade;
+        bgFade=null;
+        state.backgroundMode='native';
+        if(b){
+            b.node.removeEventListener('animationend',onBackgroundAnimationEnd);
+            b.node.removeAttribute(BG_PHASE);
+            b.node.removeAttribute(BG_HOLD);
+        }
+        if(bgRule)bgRule.removeProperty('background-image');
+    }
+    function holdBackground(v,parts,img) {
+        // Only hold an artwork URL actually used by Material for the old
+        // cover, with the new URL already supplied by Vue. Default backdrops,
+        // disabled backgrounds and independent updates stay native.
+        var node=parts.bg, css=getComputedStyle(node);
+        if(!bgRule || !node.classList.contains('np-bgnd-cover') ||
+            getComputedStyle(parts.bgParent).display==='none' ||
+            css.visibility!=='visible' || css.opacity!=='1' ||
+            !matchesArtwork(v.bgImage,previous.url) ||
+            !matchesArtwork(node.style.backgroundImage,img.getAttribute('src')) ||
+            v.bgImage===node.style.backgroundImage)return;
+        bgRule.setProperty('background-image',v.bgImage,'important');
+        if(!bgRule.getPropertyValue('background-image'))return;
+        bgFade={node:node,target:node.style.backgroundImage,phase:'hold'};
+        node.setAttribute(BG_HOLD,'');
+        state.backgroundMode='held';
+    }
+    function onBackgroundAnimationEnd(event) {
+        var b=bgFade;
+        if(!b || event.target!==b.node || b.phase!=='out' ||
+            event.animationName!=='lyrionNativeBgOut')return;
+        if(!b.node.classList.contains('np-bgnd-cover') ||
+            b.node.style.backgroundImage!==b.target){
+            clearBackgroundFade();return;
+        }
+        // At zero opacity, remove only the temporary CSS override. Vue's
+        // own current background URL and all native filters remain intact.
+        b.phase='in';
+        b.node.removeAttribute(BG_HOLD);
+        b.node.setAttribute(BG_PHASE,'in');
+        state.backgroundMode='fade-in';
+    }
+    function beginBackgroundFade(parts) {
+        var b=bgFade;
+        if(!b)return;
+        if(b.node!==parts.bg || !b.node.classList.contains('np-bgnd-cover') ||
+            b.node.style.backgroundImage!==b.target){
+            clearBackgroundFade();return;
+        }
+        b.phase='out';
+        b.node.addEventListener('animationend',onBackgroundAnimationEnd);
+        b.node.setAttribute(BG_PHASE,'out');
+        state.backgroundMode='fade-out';
+        state.backgroundFades++;
     }
     function maskText(v,parts) {
         var nodes=[parts.track].concat(parts.extra);
@@ -394,23 +346,11 @@
         var v=visualOverlay;
         for(var i=0;i<v.masked.length;i++)v.masked[i].removeAttribute(VISUAL_WAIT);
         for(var j=0;j<v.fading.length;j++)v.fading[j].removeAttribute(TEXT_FADE);
-        // Promote the exact incoming layer, without replacing its image.
-        if(v.incomingBg && v.incomingRaster)
-            setBackground(v.parts,v.incomingRaster,v.incomingBg);
-        else if(v.bg && currentBackground && v.bg===currentBackground.layer) {
-            v.bg.style.transition='none';
-            v.bg.style.opacity='1';
-            v.bg.setAttribute(VISUAL_OVERLAY,'background-current');
-        }
         if(v.text.parentNode)v.text.parentNode.removeChild(v.text);
         for(var k=0;k<v.extras.length;k++){
             var clone=v.extras[k].clone;
             if(clone.parentNode)clone.parentNode.removeChild(clone);
         }
-        if(v.bg && v.bg.parentNode && (!currentBackground||v.bg!==currentBackground.layer))
-            v.bg.parentNode.removeChild(v.bg);
-        if(v.incomingBg && v.incomingBg.parentNode && (!currentBackground||v.incomingBg!==currentBackground.layer))
-            v.incomingBg.parentNode.removeChild(v.incomingBg);
         visualOverlay=null;
     }
     function holdVisual(img) {
@@ -428,13 +368,7 @@
             extra.parent.appendChild(extra.clone);
         }
         maskText(v,parts);
-        if(currentBackground && currentBackground.parts.bg===parts.bg &&
-            parts.bg.classList.contains('np-bgnd-cover')){
-            v.bg=currentBackground.layer;
-            v.bg.setAttribute(VISUAL_OVERLAY,'background');
-            v.bg.style.transition='none';
-            v.bg.style.opacity='1';
-        }else clearBackground();
+        holdBackground(v,parts,img);
         return true;
     }
     function geometry(img) {
@@ -501,31 +435,11 @@
             cancelPending();
             previous=next;
             state.ready=true;
-            if (!overlay) {
-                setBackground(next.visual.parts,next.visual.raster);
-                return;
-            }
-            var old=overlay, bg=visualOverlay && visualOverlay.bg;
-            // Both background layers are unfiltered raster images. If the
-            // incoming raster is not supported, immediately restore native
-            // background (variant B) without affecting the other fades.
+            if (!overlay) return;
+            var old=overlay;
+            // Start all artwork and text fades in the same frame.
             var v=visualOverlay, transition='opacity '+duration+'ms ease-in-out';
-            if(bg && next.visual.raster){
-                v.incomingRaster=next.visual.raster;
-                v.incomingBg=rasterLayer(v.incomingRaster,'background-incoming');
-                v.parts.bgParent.insertBefore(v.incomingBg,bg);
-                state.backgroundMode='raster';
-                state.rasterTransitions++;
-
-            }else{
-                // Unsupported/missing background: do not leave an old raster
-                // visible. If only the outgoing raster was missing, install
-                // the new one directly (there is no compatible pair to fade).
-                setBackground(next.visual.parts,next.visual.raster);
-                v.bg=null;bg=null;
-            }
             old.style.transition=transition;
-            if(bg)bg.style.transition=transition;
             v.text.style.transition=transition;
             for(var i=0;i<v.extras.length;i++)v.extras[i].clone.style.transition=transition;
             frame=requestAnimationFrame(function(){
@@ -536,8 +450,8 @@
                 var parts=visualParts(img);
                 if(!parts){disable('unsupported-dom');return;}
                 startTextFade(v,parts);
+                beginBackgroundFade(parts);
                 old.style.opacity='0';
-                if(bg)bg.style.opacity='0';
                 clearTimeout(fadeTimer);
                 fadeTimer=setTimeout(function(){if(overlay===old)removeOverlay();},duration+100);
             });
@@ -567,7 +481,7 @@
             var url=next.getAttribute('src'), p=next.parentNode;
             if (parent && p!==parent && !force) { disable('changed-layout'); return; }
             if (!normal(next)) {
-                cancelPending(); removeOverlay(); clearBackground(); previous=null;
+                cancelPending(); removeOverlay(); previous=null;
                 image=null; parent=p; source=null; state.ready=false;
                 return;
             }
@@ -578,6 +492,9 @@
                     parts.controls!==held.controls) {
                     disable('changed-layout');return;
                 }
+                if(bgFade && (bgFade.node!==parts.bg ||
+                    !parts.bg.classList.contains('np-bgnd-cover') ||
+                    parts.bg.style.backgroundImage!==bgFade.target))clearBackgroundFade();
                 if(waitingImage)maskText(visualOverlay,parts);
                 else if(visualOverlay.fading.length) {
                     // Unexpected replacement of a live incoming element
@@ -597,7 +514,6 @@
                     var visual=captureVisual(next);
                     if(!visual){disable('unsupported-dom');return;}
                     previous.visual=visual;
-                    if(!visualOverlay)setBackground(visual.parts,visual.raster);
                 }
                 return;
             }
@@ -612,7 +528,7 @@
             onLoad();
         } catch(e) { disable('render-fallback'); }
     }
-    function onResize() { rasterCache=null; removeOverlay(); clearBackground(); sync(true); }
+    function onResize() { sync(true); }
     function relevant(records) {
         var parts=previous && previous.visual ? previous.visual.parts : (image && visualParts(image));
         for (var i=0;i<records.length;i++) {
@@ -657,10 +573,18 @@
             if (!first) { disable('unsupported-dom'); return; }
             parent=first.parentNode;
             style=document.createElement('style');
-            style.textContent='img['+WAIT+'],['+VISUAL_WAIT+'],['+BG_HELD+']{visibility:hidden!important;}'+
+            // The first rule is a scoped, temporary override of the native
+            // URL, written through CSSOM rather than modifying Vue's style.
+            style.textContent='.np-bgnd .np-bgnd-cover['+BG_HOLD+']{}'+
+                '@keyframes lyrionNativeBgOut{from{opacity:1;}to{opacity:0;}}'+
+                '@keyframes lyrionNativeBgIn{from{opacity:0;}to{opacity:1;}}'+
+                '['+BG_PHASE+'="out"]{animation:lyrionNativeBgOut '+(duration/2)+'ms ease-in-out both!important;}'+
+                '['+BG_PHASE+'="in"]{animation:lyrionNativeBgIn '+(duration/2)+'ms ease-in-out both!important;}'+
+                'img['+WAIT+'],['+VISUAL_WAIT+']{visibility:hidden!important;}'+
                 '@keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
                 '['+TEXT_FADE+']{animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}';
             document.head.appendChild(style);
+            try{bgRule=style.sheet.cssRules[0].style;}catch(e){bgRule=null;}
             observer=new MutationObserver(function(records){if(relevant(records))sync(false);});
             observer.observe(app,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','class','id','srcset','style']});
             window.addEventListener('resize',onResize);
