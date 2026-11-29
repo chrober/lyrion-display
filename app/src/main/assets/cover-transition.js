@@ -691,8 +691,12 @@
             style=document.createElement('style');
             style.textContent='.np-bgnd .np-bgnd-cover['+BG_HOLD+']{}'+
                 'img['+WAIT+'],['+VISUAL_WAIT+']{visibility:hidden!important;}'+
+                // Chromium 39 (Android 5.1 WebView) requires prefixed keyframes
+                // and animation; keep the standard form for newer engines.
+                '@-webkit-keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
                 '@keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
-                '['+TEXT_FADE+']{animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}';
+                '['+TEXT_FADE+']{-webkit-animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;'+
+                'animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}';
             document.head.appendChild(style);
             try{bgRule=style.sheet.cssRules[0].style;}catch(e){bgRule=null;}
             observer=new MutationObserver(function(records){if(relevant(records))sync(false);});
