@@ -276,7 +276,7 @@ public final class CoverTransitionSmokeTest {
         assertEquals("sync", CoverTransition.normalizeMode("sync"));
         assertEquals("sync", CoverTransition.normalizeMode("unknown"));
         assertEquals("crossfade", CoverTransition.normalizeMode("crossfade"));
-        assertEquals("none", CoverTransition.normalizeMode("none"));
+        assertEquals("sync", CoverTransition.normalizeMode("none"));
         try (Fixture f = new Fixture("6.5.0", true)) {
             f.eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext()));
             f.await(READY, "true");
@@ -289,7 +289,7 @@ public final class CoverTransitionSmokeTest {
     }
 
     @Test public void nativeBackgroundModesAndReuse() throws Exception {
-        for (String mode : new String[]{"none", "sync"}) {
+        for (String mode : new String[]{"sync"}) {
             try (Fixture f = new Fixture("6.5.0", true)) {
                 f.install();
                 f.await(READY, "true");
@@ -302,9 +302,9 @@ public final class CoverTransitionSmokeTest {
                 f.await(MASKED, "true");
                 assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
                 assertEquals("false", f.eval("document.querySelector('.np-bgnd>div').hasAttribute('data-lyrion-visual-wait')"));
-                assertEquals("none".equals(mode) ? "false" : "true", f.eval(
+                assertEquals("true", f.eval(
                         "document.querySelector('.np-bgnd>div').hasAttribute('data-lyrion-bg-hold')"));
-                assertEquals("none".equals(mode) ? "false" : "true", f.eval(
+                assertEquals("true", f.eval(
                         "getComputedStyle(document.querySelector('.np-bgnd>div')).backgroundImage===window.oldBackground"));
                 f.release.countDown();
                 f.await(MASKED, "false");
@@ -316,9 +316,27 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
+    @Test public void disablingAnimationsRestoresNativeUiAndAllowsReenable() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.install("sync");
+            f.await(READY, "true");
+            f.replaceCover();
+            f.await(MASKED, "true");
+            assertEquals("\"disabled\"", f.eval(CoverTransition.disableJavascript()));
+            assertEquals("true", f.eval("typeof window.__lyrionCoverTransition==='undefined'"));
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-cover-overlay],[data-lyrion-visual-wait],[data-lyrion-bg-hold],[data-lyrion-text-fade],[data-lyrion-cover-wait]')"));
+            assertEquals("\"visible\"", f.eval("getComputedStyle(document.getElementById('pos-slider')).visibility"));
+            assertEquals("true", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).backgroundImage.indexOf('slow.png')>=0"));
+            f.release.countDown();
+            f.install("sync");
+            f.await(READY, "true");
+            f.await("window.__lyrionCoverTransition.backgroundMode", "\"sync\"");
+        }
+    }
+
     @Test public void progressFillBufferAndPaletteStaySynchronizedWithArtwork() throws Exception {
         try (Fixture f = new Fixture("6.5.0", true)) {
-            f.install("none");
+            f.install("sync");
             f.await(READY, "true");
             f.eval("document.querySelector('#pos-slider .value').style.width='85%'");
             f.eval("window.oldBarWidth=document.querySelector('#pos-slider .value').getBoundingClientRect().width");

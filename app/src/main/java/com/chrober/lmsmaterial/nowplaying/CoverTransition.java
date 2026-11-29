@@ -14,8 +14,8 @@ final class CoverTransition {
     private CoverTransition() { }
 
     static String normalizeMode(String mode) {
-        // Migrate the removed experimental dim mode and unknown values.
-        return "crossfade".equals(mode) || "none".equals(mode) ? mode : "sync";
+        // Removed experimental modes and unknown values use sync.
+        return "crossfade".equals(mode) ? mode : "sync";
     }
 
     static String javascript(Context context) throws IOException {
@@ -34,11 +34,17 @@ final class CoverTransition {
         }
     }
 
-    static void install(Context context, WebView view, String mode) {
+    static String disableJavascript() {
+        return "(function(){var s=window.__lyrionCoverTransition;"
+                + "if(s&&typeof s.stop==='function')s.stop();"
+                + "return 'disabled';})()";
+    }
+
+    static void configure(Context context, WebView view, String mode, boolean enabled) {
         try {
-            view.evaluateJavascript(javascript(context, mode), raw -> {
+            view.evaluateJavascript(enabled ? javascript(context, mode) : disableJavascript(), raw -> {
                 // Do not log arbitrary WebView content, URLs or player information.
-                if (raw != null && raw.matches("\\\"(active|checking|unsupported-mode|unsupported-version|unsupported-webview|unsupported-dom|render-fallback|snapshot-unavailable|decode-fallback|load-timeout|changed-layout|page-hidden)\\\""))
+                if (raw != null && raw.matches("\\\"(active|checking|disabled|unsupported-mode|unsupported-version|unsupported-webview|unsupported-dom|render-fallback|snapshot-unavailable|decode-fallback|load-timeout|changed-layout|page-hidden)\\\""))
                     Log.i("LyrionCoverTransition", "state=" + raw);
             });
         } catch (Exception ignored) {

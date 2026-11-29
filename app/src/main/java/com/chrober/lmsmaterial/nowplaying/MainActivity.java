@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
     private static final String KEY_SHOW_TRACK_NUMBER = "show_track_number";
     private static final String KEY_SHOW_BACKGROUND_IMAGE = "show_background_image";
     private static final String KEY_BACKGROUND_TRANSITION = "background_transition";
+    private static final String KEY_ANIMATE_TRACK_CHANGES = "animate_track_changes";
     private static final String KEY_SHOW_ARTIST_CONTEXT = "show_artist_context";
     private static final String KEY_THEME = "material_theme";
     private static final String KEY_COLOR = "material_color";
@@ -140,6 +141,14 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        // A legacy background-only "none" selection now means native
+        // rendering for the entire Now Playing UI. Preserve other choices.
+        if ("none".equals(prefs.getString(KEY_BACKGROUND_TRANSITION, "sync"))) {
+            SharedPreferences.Editor migration = prefs.edit().putString(KEY_BACKGROUND_TRANSITION, "sync");
+            if (!prefs.contains(KEY_ANIMATE_TRACK_CHANGES))
+                migration.putBoolean(KEY_ANIMATE_TRACK_CHANGES, false);
+            migration.apply();
+        }
         // Remove obsolete experimental preferences during in-place upgrades.
         if (prefs.contains("experimental_offscreen_preraster")
                 || prefs.contains("experimental_early_now_playing")) {
@@ -357,20 +366,25 @@ public final class MainActivity extends Activity {
                         : "Accent follows Material Skin's current album cover.",
                     14, SUBTEXT, false), 0, 8);
         }
+        CheckBox animateCheckbox = displayCheckbox("Animate track changes",
+                prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true), KEY_ANIMATE_TRACK_CHANGES);
+        add(content, animateCheckbox, 0, 2);
+        add(content, label("Applies smooth transitions to artwork, track information and playback progress.",
+                14, SUBTEXT, false), 0, 6);
         CheckBox backgroundCheckbox = displayCheckbox("Show background image",
                 prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
-        add(content, backgroundCheckbox, 0, 2);
-        add(content, label("Background transition", 15, SUBTEXT, false), 3, 0);
+        add(content, backgroundCheckbox, 0, 6);
+        LinearLayout backgroundTransitionControls = new LinearLayout(this);
+        backgroundTransitionControls.setOrientation(LinearLayout.VERTICAL);
+        add(backgroundTransitionControls, label("Background transition", 15, SUBTEXT, false), 3, 0);
         Spinner backgroundTransitionSpinner = new Spinner(this);
         List<String> backgroundModes = new ArrayList<>();
         backgroundModes.add("Crossfade");
         backgroundModes.add("Synchronized switch");
-        backgroundModes.add("No transition");
-        String[] backgroundModeKeys = {"crossfade", "sync", "none"};
+        String[] backgroundModeKeys = {"crossfade", "sync"};
         String[] backgroundModeHelp = {
                 "Smoothly blends background images. May cause performance or stability issues on older devices.",
-                "Switches the background image halfway through the cover transition without blending.",
-                "Uses Material Skin's original background image change."
+                "Switches the background image halfway through the cover transition without blending."
         };
         ArrayAdapter<String> backgroundAdapter = themedSpinnerAdapter(backgroundModes);
         backgroundAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -381,10 +395,20 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < backgroundModeKeys.length; i++)
             if (backgroundModeKeys[i].equals(savedBackgroundMode)) selectedBackgroundMode = i;
         backgroundTransitionSpinner.setSelection(selectedBackgroundMode);
-        backgroundTransitionSpinner.setEnabled(backgroundCheckbox.isChecked());
-        add(content, framedControl(backgroundTransitionSpinner), 4, 8);
+        add(backgroundTransitionControls, framedControl(backgroundTransitionSpinner), 4, 8);
         TextView backgroundHelp = label(backgroundModeHelp[selectedBackgroundMode], 14, SUBTEXT, false);
-        add(content, backgroundHelp, 0, 18);
+        add(backgroundTransitionControls, backgroundHelp, 0, 0);
+        add(content, backgroundTransitionControls, 0, 18);
+        Runnable updateTransitionControls = () -> {
+            boolean animate = animateCheckbox.isChecked();
+            boolean background = backgroundCheckbox.isChecked();
+            boolean applicable = animate && background;
+            backgroundTransitionControls.setVisibility(animate || background ? View.VISIBLE : View.GONE);
+            backgroundTransitionControls.setAlpha(applicable ? 1f : .45f);
+            backgroundTransitionSpinner.setEnabled(applicable);
+            backgroundTransitionSpinner.setFocusable(applicable);
+        };
+        updateTransitionControls.run();
         backgroundTransitionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
                 if (pos < 0 || pos >= backgroundModeKeys.length) return;
@@ -393,9 +417,13 @@ public final class MainActivity extends Activity {
             }
             @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
+        animateCheckbox.setOnCheckedChangeListener((button, checked) -> {
+            prefs.edit().putBoolean(KEY_ANIMATE_TRACK_CHANGES, checked).apply();
+            updateTransitionControls.run();
+        });
         backgroundCheckbox.setOnCheckedChangeListener((button, checked) -> {
             prefs.edit().putBoolean(KEY_SHOW_BACKGROUND_IMAGE, checked).apply();
-            backgroundTransitionSpinner.setEnabled(checked);
+            updateTransitionControls.run();
         });
         content.addView(label("DISPLAY", 15, ACCENT, true));
         awakeCheckbox = new CheckBox(this);
@@ -774,7 +802,8 @@ public final class MainActivity extends Activity {
             setContentView(displayRoot);
             if (action == NowPlayingReturnPolicy.Action.REUSE) {
                 displayLoading.setVisibility(View.GONE);
-                CoverTransition.install(this, browser, backgroundTransitionMode());
+                CoverTransition.configure(this, browser, backgroundTransitionMode(),
+                        prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
             } else if (action == NowPlayingReturnPolicy.Action.APPLY_OPTIONS) {
                 // CSS-only changes take effect in place. Material's own
                 // origin-local preference changes can request one reload.
@@ -1100,7 +1129,8 @@ public final class MainActivity extends Activity {
         }
         sampleWebPalette(view, null);
         // Optional enhancement: never make startup readiness depend on artwork.
-        CoverTransition.install(this, view, backgroundTransitionMode());
+        CoverTransition.configure(this, view, backgroundTransitionMode(),
+                prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
     }
 
     private void materialProbeFailed(MaterialSkinProbe.Result result) {

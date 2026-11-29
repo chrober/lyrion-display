@@ -16,12 +16,18 @@
     var mode=requestedMode;
     var state = window.__lyrionCoverTransition = {status: 'checking', ready: false, backgroundMode:mode};
     state.setMode=function(next){
-        if(next!=='crossfade' && next!=='sync' && next!=='none')return;
+        if(next!=='crossfade' && next!=='sync')return;
         if(next===mode)return;
         mode=next;state.backgroundMode=next;
         // A reused WebView receives the new preference without navigation.
         // Cancel all old mode work before taking the next native snapshot.
         if(!stopped && app)sync(true);
+    };
+    // Explicit user opt-out restores native rendering, including a reused
+    // document. Re-enabling creates a fresh adapter with normal validation.
+    state.stop=function(){
+        disable('disabled');
+        if(window.__lyrionCoverTransition===state)delete window.__lyrionCoverTransition;
     };
     var observer, retryTimer, loadTimer, fadeTimer, frame, style, waitingImage, listeningImage;
     var app, parent, image, source, previous, overlay, visualOverlay;
