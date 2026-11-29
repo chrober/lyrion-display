@@ -130,8 +130,19 @@
                 extra.push(node);
             }
         }
+        // Optional Material 6.5.0 progress component: a native DIV with
+        // exactly two native fill elements (value and buffer).
+        var bars=controls[0].querySelectorAll('#pos-slider');
+        if(bars.length>1)return null;
+        var progress=bars.length?bars[0]:null;
+        if(progress && (progress.tagName!=='DIV' ||
+            !progress.classList.contains('pbar') || !progress.classList.contains('np-slider') ||
+            progress.children.length!==2 ||
+            progress.children[0].tagName!=='DIV' || !progress.children[0].classList.contains('value') ||
+            progress.children[1].tagName!=='DIV' || !progress.children[1].classList.contains('buffer') ||
+            progress.children[0].children.length || progress.children[1].children.length))return null;
         return {track:track, wrapper:wrapper, bg:nativeBg, bgParent:bgParent,
-            controls:controls[0],extra:extra};
+            controls:controls[0],extra:extra,progress:progress};
     }
     function stripIds(node) {
         node.removeAttribute('id');
@@ -237,6 +248,38 @@
         clone.style.setProperty('max-height','none','important');
         return {node:node,clone:clone,parent:node.parentNode};
     }
+    function captureProgress(node) {
+        if(!node)return null;
+        var snapshot=captureExtra(node);
+        if(!snapshot)return null;
+        var clone=snapshot.clone, r=node.getBoundingClientRect();
+        clone.setAttribute(VISUAL_OVERLAY,'progress');
+        // Keep the actual resolved colors, not the changing CSS variables.
+        // Freeze both fill rectangles, including the translucent buffer.
+        var paint=['background-color','border-radius','box-shadow','overflow'];
+        copyComputed(clone,getComputedStyle(node),paint);
+        clone.style.setProperty('padding','0','important');
+        clone.style.setProperty('flex','none','important');
+        for(var i=0;i<node.children.length;i++){
+            var native=node.children[i], copy=clone.children[i];
+            var cr=native.getBoundingClientRect();
+            copyComputed(copy,getComputedStyle(native),paint.concat(['opacity','display']));
+            copy.style.setProperty('position','absolute','important');
+            copy.style.setProperty('box-sizing','border-box','important');
+            copy.style.setProperty('left',(cr.left-r.left)+'px','important');
+            copy.style.setProperty('top',(cr.top-r.top)+'px','important');
+            copy.style.setProperty('width',cr.width+'px','important');
+            copy.style.setProperty('height',cr.height+'px','important');
+            copy.style.setProperty('margin','0','important');
+            copy.style.setProperty('transition','none','important');
+        }
+        return snapshot;
+    }
+    function visualNodes(parts) {
+        var nodes=[parts.track].concat(parts.extra);
+        if(parts.progress)nodes.push(parts.progress);
+        return nodes;
+    }
     function captureVisual(img) {
         var parts=visualParts(img);
         if (!parts) return null;
@@ -276,6 +319,8 @@
             var extra=captureExtra(parts.extra[i]);
             if(extra)extras.push(extra);
         }
+        var progress=captureProgress(parts.progress);
+        if(progress)extras.push(progress);
         return {parts:parts,text:text,bg:bg,bgImage:parts.bg.style.backgroundImage,extras:extras,masked:[],fading:[],
             scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
     }
@@ -334,7 +379,7 @@
         bgTimer=setTimeout(releaseBackgroundUrl,duration/2);
     }
     function maskText(v,parts) {
-        var nodes=[parts.track].concat(parts.extra);
+        var nodes=visualNodes(parts);
         for(var i=0;i<nodes.length;i++){
             var node=nodes[i];
             if(v.masked.indexOf(node)<0)v.masked.push(node);
@@ -345,7 +390,7 @@
         // Fade the live native incoming text rather than a second frozen
         // clone: elapsed/remaining time must continue updating during fade.
         // Opacity alone does not affect Material's flex layout.
-        var nodes=[parts.track].concat(parts.extra);
+        var nodes=visualNodes(parts);
         for(var i=0;i<nodes.length;i++){
             var node=nodes[i];
             v.fading.push(node);
@@ -382,8 +427,10 @@
         v.text.scrollLeft=v.scrollLeft;
         for(var i=0;i<v.extras.length;i++){
             var extra=v.extras[i];
-            if(!parts.controls.contains(extra.parent))return false;
-            extra.parent.appendChild(extra.clone);
+            if(!parts.controls.contains(extra.parent)) {
+                if(extra.clone.getAttribute(VISUAL_OVERLAY)!=='progress')return false;
+                parts.controls.appendChild(extra.clone);
+            } else extra.parent.appendChild(extra.clone);
         }
         maskText(v,parts);
         if (v.bg) {
@@ -526,7 +573,7 @@
                 else if(visualOverlay.fading.length) {
                     // Unexpected replacement of a live incoming element
                     // during the fade: clean up rather than leave stale text.
-                    var current=[parts.track].concat(parts.extra);
+                    var current=visualNodes(parts);
                     if(current.length!==visualOverlay.fading.length ||
                         current.some(function(n){return visualOverlay.fading.indexOf(n)<0;})) {
                         removeOverlay();
@@ -574,15 +621,14 @@
                     e===parts.wrapper || parts.track.contains(e)))return true;
                 if(parts && parts.controls.contains(e) &&
                     (e.classList.contains('np-tech')||e.classList.contains('np-pos')||
-                     e.classList.contains('np-duration')||e===parts.controls))return true;
+                     e.classList.contains('np-duration')||e===parts.controls ||
+                     (parts.progress && (e===parts.progress || parts.progress.contains(e)))))return true;
             } else {
                 if (parent && (e===parent || parent.contains(e) || e.contains(parent))) return true;
                 if(parts && (parts.wrapper.contains(e)||parts.bgParent.contains(e)||
                     e.contains(parts.wrapper)||e.contains(parts.bgParent)))return true;
                 if(parts && (e.contains(parts.controls)||parts.controls.contains(e))) {
-                    // Ignore progress bar mutations; refresh snapshots only
-                    // for displayed text or structural controls changes.
-                    if(!e.closest || !e.closest('#pos-slider'))return true;
+                    return true;
                 }
             }
         }

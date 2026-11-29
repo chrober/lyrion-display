@@ -75,7 +75,12 @@ public final class CoverTransitionSmokeTest {
                         + ".np-landscape-track-info{display:flex;width:180px;height:120px}"
                         + ".np-landscape-track-info div{margin:auto;width:100%;max-height:100%;overflow:auto}"
                         + ".np-landscape-track-info p{margin:8px 4px!important;line-height:20px}"
-                        + ".np-landscape-track-info .np-title{font-size:18px;letter-spacing:1px}</style>"
+                        + ".np-landscape-track-info .np-title{font-size:18px;letter-spacing:1px}"
+                        + ":root{--primary-color:rgb(200,40,20);--highlight-rgb:200,40,20}"
+                        + ".pbar{width:120px;position:relative;overflow:hidden;height:5px;border-radius:4px}"
+                        + ".pbar .value,.pbar .buffer{position:absolute;top:0;left:0;height:5px;"
+                        + "border-radius:4px;background-color:var(--primary-color)}"
+                        + ".pbar .buffer{opacity:.2}.np-slider{background-color:rgba(var(--highlight-rgb),.25)!important}</style>"
                         + "</head><body><div id='app'><div class='np-bgnd'>"
                         + "<div class='np-bgnd-cover' style='background-image:url(data:image/png;base64,"
                         + initial + ")'></div></div><div id='np-page'><div class='"
@@ -86,7 +91,8 @@ public final class CoverTransitionSmokeTest {
                         + "<p class='np-text-landscape'>Old artist</p>"
                         + "<p class='np-text-landscape'>Old album</p></div></div>"
                         + "<div class='np-controls'><div class='np-tech'><obj>FLAC 44.1 kHz</obj> 1 / 8</div>"
-                        + "<div><p class='np-pos'>3:42</p><div id='pos-slider'>progress</div>"
+                        + "<div><p class='np-pos'>3:42</p><div id='pos-slider' class='pbar np-slider'>"
+                        + "<div class='value' style='width:80%'></div><div class='buffer' style='width:90%'></div></div>"
                         + "<p class='np-duration'>4:12</p></div></div></div></div></body></html>";
                 scenario.onActivity(activity -> {
                     WebView view = new WebView(activity);
@@ -173,6 +179,10 @@ public final class CoverTransitionSmokeTest {
                     + "document.querySelector('.np-tech').textContent='MP3 2 / 8';"
                     + "document.querySelector('.np-pos').textContent='0:01';"
                     + "document.querySelector('.np-duration').textContent='5:00';"
+                    + "document.querySelector('#pos-slider .value').style.width='0%';"
+                    + "document.querySelector('#pos-slider .buffer').style.width='20%';"
+                    + "document.documentElement.style.setProperty('--primary-color','rgb(20,80,200)');"
+                    + "document.documentElement.style.setProperty('--highlight-rgb','20,80,200');"
                     + "document.querySelector('.np-bgnd>div').style.backgroundImage='url(https://cover.example.invalid/slow.png)';"
                     + "return true;})()");
             assertTrue("Replacement cover requested", requested.await(4, TimeUnit.SECONDS));
@@ -292,6 +302,33 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
+    @Test public void progressFillBufferAndPaletteStaySynchronizedWithArtwork() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.install("none");
+            f.await(READY, "true");
+            f.eval("document.querySelector('#pos-slider .value').style.width='85%'");
+            f.eval("window.oldBarWidth=document.querySelector('#pos-slider .value').getBoundingClientRect().width");
+            f.replaceCover();
+            f.await(MASKED, "true");
+            assertEquals("\"hidden\"", f.eval("getComputedStyle(document.getElementById('pos-slider')).visibility"));
+            assertEquals("true", f.eval("(function(){var p=document.querySelector('[data-lyrion-visual-overlay=progress]');"
+                    + "return Math.abs(p.children[0].getBoundingClientRect().width-window.oldBarWidth)<1"
+                    + "&& Math.abs(p.children[1].getBoundingClientRect().width-108)<1"
+                    + "&&getComputedStyle(p).backgroundColor==='rgba(200, 40, 20, 0.25)'"
+                    + "&&getComputedStyle(p.children[0]).backgroundColor==='rgb(200, 40, 20)'"
+                    + "&&getComputedStyle(p.children[1]).opacity==='0.2';})()"));
+            f.release.countDown();
+            f.await(MASKED, "false");
+            assertEquals("true", f.eval("document.getElementById('pos-slider').hasAttribute('data-lyrion-text-fade')"));
+            assertEquals("\"rgb(20, 80, 200)\"", f.eval("getComputedStyle(document.querySelector('#pos-slider .value')).backgroundColor"));
+            f.eval("document.querySelector('#pos-slider .value').style.width='10%'");
+            assertEquals("\"10%\"", f.eval("document.querySelector('#pos-slider .value').style.width"));
+            f.await(OVERLAY, "false");
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=progress],[data-lyrion-text-fade],[data-lyrion-visual-wait]')"));
+            assertEquals("\"visible\"", f.eval("getComputedStyle(document.getElementById('pos-slider')).visibility"));
+        }
+    }
+
     @Test public void delayedReplacementKeepsOldArtworkUntilNewImageIsReady() throws Exception {
         try (Fixture f = new Fixture("6.5.0", true)) {
             f.install();
@@ -320,10 +357,10 @@ public final class CoverTransitionSmokeTest {
             assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=text]')"
                     + " && document.getElementById('np-track-info').hasAttribute('data-lyrion-text-fade')"
                     + " && document.querySelectorAll('[data-lyrion-visual-overlay=extra-text]').length===3"
-                    + " && document.querySelectorAll('[data-lyrion-text-fade]').length===4"));
+                    + " && document.querySelectorAll('[data-lyrion-text-fade]').length===5"));
             f.eval("document.querySelector('.np-pos:not([data-lyrion-visual-overlay])').textContent='0:02'");
             assertEquals("\"0:02\"", f.eval("document.querySelector('.np-pos:not([data-lyrion-visual-overlay])').textContent"));
-            assertEquals("false", f.eval("document.getElementById('pos-slider').hasAttribute('data-lyrion-text-fade')"));
+            assertEquals("true", f.eval("document.getElementById('pos-slider').hasAttribute('data-lyrion-text-fade')"));
             f.await(OVERLAY, "false");
             assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-text-fade]')"));
             assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait]')"));
@@ -337,13 +374,13 @@ public final class CoverTransitionSmokeTest {
     @Test public void hiddenTechnicalInfoAndTimesStayHiddenDuringFade() throws Exception {
         try (Fixture f = new Fixture("6.5.0", true)) {
             f.eval("(function(){var s=document.createElement('style');"
-                    + "s.textContent='.np-tech,.np-pos,.np-duration{display:none!important}';"
+                    + "s.textContent='.np-tech,.np-pos,.np-duration,#pos-slider{display:none!important}';"
                     + "document.head.appendChild(s);return true;})()");
             f.install();
             f.await(READY, "true");
             f.replaceCover();
             f.await(MASKED, "true");
-            assertEquals("0", f.eval("document.querySelectorAll('[data-lyrion-visual-overlay=extra-text]').length"));
+            assertEquals("0", f.eval("document.querySelectorAll('[data-lyrion-visual-overlay=extra-text],[data-lyrion-visual-overlay=progress]').length"));
             f.release.countDown();
             f.await(MASKED, "false");
             assertEquals("true", f.eval("['.np-tech','.np-pos','.np-duration'].every(function(s){"
