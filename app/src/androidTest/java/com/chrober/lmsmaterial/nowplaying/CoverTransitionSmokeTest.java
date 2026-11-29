@@ -5,8 +5,6 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.SystemClock;
 import android.util.Base64;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -19,8 +17,18 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-import java.io.ByteArrayInputStream;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -60,9 +68,63 @@ public final class CoverTransitionSmokeTest {
         final CountDownLatch requested = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
         final byte[] nextImage = png(Color.BLUE);
+        final ServerSocket server;
+        final ExecutorService requests = Executors.newCachedThreadPool();
+        final String origin;
+
+        // Gate a real loopback response on a separate socket worker. On old
+        // WebViews, blocking shouldInterceptRequest can also block JS callbacks.
+        private void serve(Socket socket) {
+            try (Socket client = socket) {
+                client.setSoTimeout(5000);
+                BufferedReader input = new BufferedReader(new InputStreamReader(
+                        client.getInputStream(), StandardCharsets.US_ASCII));
+                String request = input.readLine();
+                if (request == null) return;
+                String line;
+                while ((line = input.readLine()) != null && !line.isEmpty()) { }
+                boolean cover = request.startsWith("GET /slow.png ");
+                if (cover) requested.countDown();
+                boolean ready = cover && release.await(10, TimeUnit.SECONDS);
+                byte[] body = ready ? nextImage : new byte[0];
+                String status = ready ? "200 OK" : cover ? "504 Gateway Timeout" : "404 Not Found";
+                OutputStream output = client.getOutputStream();
+                output.write(("HTTP/1.1 " + status + "\r\nContent-Type: image/png\r\n"
+                        + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n")
+                        .getBytes(StandardCharsets.US_ASCII));
+                output.write(body);
+                output.flush();
+            } catch (IOException ignored) {
+                // A canceled image request or fixture shutdown may close the socket.
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
 
         Fixture(String revision, boolean compatibleDom) throws Exception {
             scenario = ActivityScenario.launch(MainActivity.class);
+            try {
+                server = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
+            } catch (IOException failure) {
+                requests.shutdownNow();
+                scenario.close();
+                throw failure;
+            }
+            origin = "http://127.0.0.1:" + server.getLocalPort();
+            requests.execute(() -> {
+                while (!server.isClosed()) {
+                    try {
+                        Socket client = server.accept();
+                        try {
+                            requests.execute(() -> serve(client));
+                        } catch (RejectedExecutionException closing) {
+                            client.close();
+                        }
+                    } catch (IOException closed) {
+                        return;
+                    }
+                }
+            });
             try {
                 String initial = Base64.encodeToString(png(Color.RED), Base64.NO_WRAP);
                 String html = "<!doctype html><html><head><meta name='viewport' "
@@ -79,8 +141,8 @@ public final class CoverTransitionSmokeTest {
                         + ":root{--primary-color:rgb(200,40,20);--highlight-rgb:200,40,20}"
                         + ".pbar{width:120px;position:relative;overflow:hidden;height:5px;border-radius:4px}"
                         + ".pbar .value,.pbar .buffer{position:absolute;top:0;left:0;height:5px;"
-                        + "border-radius:4px;background-color:var(--primary-color)}"
-                        + ".pbar .buffer{opacity:.2}.np-slider{background-color:rgba(var(--highlight-rgb),.25)!important}</style>"
+                        + "border-radius:4px;background-color:rgb(200,40,20);background-color:var(--primary-color)}"
+                        + ".pbar .buffer{opacity:.2}.np-slider{background-color:rgba(200,40,20,.25)!important;background-color:rgba(var(--highlight-rgb),.25)!important}</style>"
                         + "</head><body><div id='app'><div class='np-bgnd'>"
                         + "<div class='np-bgnd-cover' style='background-image:url(data:image/png;base64,"
                         + initial + ")'></div></div><div id='np-page'><div class='"
@@ -104,31 +166,9 @@ public final class CoverTransitionSmokeTest {
                         @Override public void onPageFinished(WebView view, String url) {
                             page.countDown();
                         }
-                        private WebResourceResponse intercept(String url) {
-                            if (!url.equals("https://cover.example.invalid/slow.png")) return null;
-                            requested.countDown();
-                            try {
-                                if (!release.await(10, TimeUnit.SECONDS))
-                                    return new WebResourceResponse("image/png", null,
-                                            new ByteArrayInputStream(new byte[0]));
-                            } catch (InterruptedException interrupted) {
-                                Thread.currentThread().interrupt();
-                            }
-                            return new WebResourceResponse("image/png", null,
-                                    new ByteArrayInputStream(nextImage));
-                        }
-                        @Override public WebResourceResponse shouldInterceptRequest(
-                                WebView view, WebResourceRequest request) {
-                            return intercept(request.getUrl().toString());
-                        }
-                        @SuppressWarnings("deprecation")
-                        @Override public WebResourceResponse shouldInterceptRequest(
-                                WebView view, String url) {
-                            return intercept(url);
-                        }
                     });
                     view.loadDataWithBaseURL(
-                            "https://example.invalid/material/?css=msk--np-only&js=msk--np-only",
+                            origin + "/material/?css=msk--np-only&js=msk--np-only",
                             html, "text/html", "UTF-8", null);
                 });
                 assertTrue("Fixture page load", page.await(10, TimeUnit.SECONDS));
@@ -173,7 +213,7 @@ public final class CoverTransitionSmokeTest {
         void replaceCover() throws Exception {
             eval("(function(){var old=document.querySelector('img.np-cover');"
                     + "var next=old.cloneNode(false);"
-                    + "next.src='https://cover.example.invalid/slow.png';"
+                    + "next.src='/slow.png';"
                     + "old.parentNode.replaceChild(next,old);"
                     + "document.querySelector('#np-track-info .np-title').textContent='New track';"
                     + "document.querySelector('.np-tech').textContent='MP3 2 / 8';"
@@ -183,13 +223,72 @@ public final class CoverTransitionSmokeTest {
                     + "document.querySelector('#pos-slider .buffer').style.width='20%';"
                     + "document.documentElement.style.setProperty('--primary-color','rgb(20,80,200)');"
                     + "document.documentElement.style.setProperty('--highlight-rgb','20,80,200');"
-                    + "document.querySelector('.np-bgnd>div').style.backgroundImage='url(https://cover.example.invalid/slow.png)';"
+                    // The oldest WebView has no CSS custom properties. Keep
+                    // the fixture's palette change real on that engine too.
+                    + "var bar=document.getElementById('pos-slider');"
+                    + "if(!window.CSS||!CSS.supports||!CSS.supports('color','var(--primary-color)')){"
+                    + "bar.style.setProperty('background-color','rgba(20,80,200,.25)','important');"
+                    + "bar.children[0].style.backgroundColor='rgb(20,80,200)';"
+                    + "bar.children[1].style.backgroundColor='rgb(20,80,200)';}"
+                    + "document.querySelector('.np-bgnd>div').style.backgroundImage='url(/slow.png)';"
                     + "return true;})()");
             assertTrue("Replacement cover requested", requested.await(4, TimeUnit.SECONDS));
         }
 
+        // Observe transient markers in the browser rather than racing the
+        // 1.5-second animation with several instrumentation round trips.
+        // Update real native playback fields at fade start; a second observer
+        // delivery verifies that these updates did not cancel the animation.
+        void observeFade() throws Exception {
+            eval("(function(){var t=window.fadeTrace={started:false,finished:false,afterUpdate:false};"
+                    + "var marker='data-lyrion-text-fade',bar=document.getElementById('pos-slider');"
+                    + "var pos=document.querySelector('.np-pos:not([data-lyrion-visual-overlay])');"
+                    + "var observer=new MutationObserver(function(){"
+                    + "var count=document.querySelectorAll('['+marker+']').length;"
+                    + "if(!t.started&&count){t.started=true;t.startedAt=Date.now();"
+                    + "t.count=count;t.bar=bar.hasAttribute(marker);"
+                    + "t.text=document.getElementById('np-track-info').hasAttribute(marker);"
+                    + "t.outgoing=!!document.querySelector('[data-lyrion-visual-overlay=text]');"
+                    + "t.extra=document.querySelectorAll('[data-lyrion-visual-overlay=extra-text]').length;"
+                    + "t.progress=!!document.querySelector('[data-lyrion-visual-overlay=progress]');"
+                    + "t.unmasked=!document.querySelector('img[data-lyrion-cover-wait]');"
+                    + "t.color=getComputedStyle(bar.children[0]).backgroundColor;"
+                    + "var css=getComputedStyle(bar);t.animation=css.animationName||css.webkitAnimationName;"
+                    + "t.duration=parseFloat(css.animationDuration||css.webkitAnimationDuration)*1000;"
+                    + "t.previousTime=pos.textContent;"
+                    + "pos.textContent='0:02';bar.children[0].style.width='10%';return;}"
+                    + "if(t.started&&!t.afterUpdate){t.afterUpdate=true;"
+                    + "t.live=pos.textContent==='0:02'&&bar.children[0].style.width==='10%';"
+                    + "t.stillFading=bar.hasAttribute(marker)&&count===5;}"
+                    + "if(t.started&&!count){t.finished=true;t.elapsed=Date.now()-t.startedAt;"
+                    + "observer.disconnect();}"
+                    + "});observer.observe(document.getElementById('app'),{subtree:true,"
+                    + "attributes:true,attributeFilter:[marker,'style'],childList:true,characterData:true});"
+                    + "return true;})()");
+        }
+
+        void assertRecordedFade() throws Exception {
+            await("window.fadeTrace.finished", "true");
+            assertEquals("All five native elements start together", "5", eval("window.fadeTrace.count"));
+            assertEquals("Progress animates", "true", eval("window.fadeTrace.bar"));
+            assertEquals("Track text animates", "true", eval("window.fadeTrace.text"));
+            assertEquals("Outgoing text retained", "true", eval("window.fadeTrace.outgoing"));
+            assertEquals("Three outgoing extra fields", "3", eval("window.fadeTrace.extra"));
+            assertEquals("Outgoing progress retained", "true", eval("window.fadeTrace.progress"));
+            assertEquals("Artwork unmasked at fade start", "true", eval("window.fadeTrace.unmasked"));
+            assertEquals("Native animation name", "\"lyrionIncomingText\"", eval("window.fadeTrace.animation"));
+            assertEquals("Native animation duration", "1500", eval("window.fadeTrace.duration"));
+            assertEquals("Initial live playback time", "\"0:01\"", eval("window.fadeTrace.previousTime"));
+            assertEquals("Playback remains live", "true", eval("window.fadeTrace.live"));
+            assertEquals("Playback update does not cancel fade", "true", eval("window.fadeTrace.stillFading"));
+            assertTrue("Fade was removed prematurely: " + eval("window.fadeTrace.elapsed"),
+                    Double.parseDouble(eval("window.fadeTrace.elapsed")) >= 1400);
+        }
+
         @Override public void close() {
             release.countDown();
+            try { server.close(); } catch (IOException ignored) { }
+            requests.shutdownNow();
             scenario.onActivity(activity -> {
                 WebView view = web.get();
                 if (view != null) {
@@ -337,22 +436,31 @@ public final class CoverTransitionSmokeTest {
             f.install("sync");
             f.await(READY, "true");
             f.eval("document.querySelector('#pos-slider .value').style.width='85%'");
-            f.eval("window.oldBarWidth=document.querySelector('#pos-slider .value').getBoundingClientRect().width");
+            String nativeBar = "document.getElementById('pos-slider')";
+            String oldBar = "document.querySelector('[data-lyrion-visual-overlay=progress]')";
+            double oldFillWidth = Double.parseDouble(f.eval(nativeBar + ".children[0].getBoundingClientRect().width"));
+            double oldBufferWidth = Double.parseDouble(f.eval(nativeBar + ".children[1].getBoundingClientRect().width"));
+            String oldBackground = f.eval("getComputedStyle(" + nativeBar + ").backgroundColor");
+            String oldFillColor = f.eval("getComputedStyle(" + nativeBar + ".children[0]).backgroundColor");
+            String oldBufferOpacity = f.eval("getComputedStyle(" + nativeBar + ".children[1]).opacity");
+            assertTrue("Native fill has nonzero width", oldFillWidth > 0);
+            assertTrue("Native buffer has nonzero width", oldBufferWidth > 0);
+            assertEquals("Initial native fill color", "\"rgb(200, 40, 20)\"", oldFillColor);
             f.replaceCover();
             f.await(MASKED, "true");
-            assertEquals("\"hidden\"", f.eval("getComputedStyle(document.getElementById('pos-slider')).visibility"));
-            assertEquals("true", f.eval("(function(){var p=document.querySelector('[data-lyrion-visual-overlay=progress]');"
-                    + "return Math.abs(p.children[0].getBoundingClientRect().width-window.oldBarWidth)<1"
-                    + "&& Math.abs(p.children[1].getBoundingClientRect().width-108)<1"
-                    + "&&getComputedStyle(p).backgroundColor==='rgba(200, 40, 20, 0.25)'"
-                    + "&&getComputedStyle(p.children[0]).backgroundColor==='rgb(200, 40, 20)'"
-                    + "&&getComputedStyle(p.children[1]).opacity==='0.2';})()"));
+            assertEquals("\"hidden\"", f.eval("getComputedStyle(" + nativeBar + ").visibility"));
+            assertEquals("Old fill width", oldFillWidth,
+                    Double.parseDouble(f.eval(oldBar + ".children[0].getBoundingClientRect().width")), 1.0);
+            assertEquals("Old buffer width", oldBufferWidth,
+                    Double.parseDouble(f.eval(oldBar + ".children[1].getBoundingClientRect().width")), 1.0);
+            assertEquals("Old bar background color", oldBackground, f.eval("getComputedStyle(" + oldBar + ").backgroundColor"));
+            assertEquals("Old fill color", oldFillColor, f.eval("getComputedStyle(" + oldBar + ".children[0]).backgroundColor"));
+            assertEquals("Old buffer opacity", oldBufferOpacity, f.eval("getComputedStyle(" + oldBar + ".children[1]).opacity"));
+            f.observeFade();
             f.release.countDown();
-            f.await(MASKED, "false");
-            assertEquals("true", f.eval("document.getElementById('pos-slider').hasAttribute('data-lyrion-text-fade')"));
-            assertEquals("\"rgb(20, 80, 200)\"", f.eval("getComputedStyle(document.querySelector('#pos-slider .value')).backgroundColor"));
-            f.eval("document.querySelector('#pos-slider .value').style.width='10%'");
-            assertEquals("\"10%\"", f.eval("document.querySelector('#pos-slider .value').style.width"));
+            f.assertRecordedFade();
+            assertEquals("New live fill color", "\"rgb(20, 80, 200)\"", f.eval("window.fadeTrace.color"));
+            assertEquals("\"10%\"", f.eval(nativeBar + ".children[0].style.width"));
             f.await(OVERLAY, "false");
             assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=progress],[data-lyrion-text-fade],[data-lyrion-visual-wait]')"));
             assertEquals("\"visible\"", f.eval("getComputedStyle(document.getElementById('pos-slider')).visibility"));
@@ -379,18 +487,12 @@ public final class CoverTransitionSmokeTest {
             assertEquals("\"4:12\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-duration').textContent"));
             assertEquals("\"FLAC 44.1 kHz 1 / 8\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-tech').textContent"));
             assertEquals("\"hidden\"", f.eval("getComputedStyle(document.querySelector('.np-pos:not([data-lyrion-visual-overlay])')).visibility"));
+            f.observeFade();
             f.release.countDown();
-            f.await(MASKED, "false");
+            f.assertRecordedFade();
             assertEquals("\"visible\"", f.eval("getComputedStyle(document.getElementById('np-track-info')).visibility"));
             assertEquals("\"New track\"", f.eval("document.querySelector('#np-track-info .np-title').textContent"));
-            // The outgoing text and the live incoming text animate together.
-            assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=text]')"
-                    + " && document.getElementById('np-track-info').hasAttribute('data-lyrion-text-fade')"
-                    + " && document.querySelectorAll('[data-lyrion-visual-overlay=extra-text]').length===3"
-                    + " && document.querySelectorAll('[data-lyrion-text-fade]').length===5"));
-            f.eval("document.querySelector('.np-pos:not([data-lyrion-visual-overlay])').textContent='0:02'");
             assertEquals("\"0:02\"", f.eval("document.querySelector('.np-pos:not([data-lyrion-visual-overlay])').textContent"));
-            assertEquals("true", f.eval("document.getElementById('pos-slider').hasAttribute('data-lyrion-text-fade')"));
             f.await(OVERLAY, "false");
             assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-text-fade]')"));
             assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait]')"));
