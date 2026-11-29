@@ -4,7 +4,13 @@
 
 A release is published when a tag beginning with `v` is pushed (for example `v0.1.0`). For GitHub-only publication without a local tag push, a push to `publish/vX.Y.Z` also builds the signed APK and creates the matching tag and GitHub Release. Both routes require the tag to match `versionName` in `app/build.gradle`.
 
-Previously published versions **v0.2.0 and v0.3.0 must not be rebuilt or retagged**. The next planned version, **v0.4.0**, uses `versionCode` **10**, Java **25** for the build tools, the same Android application ID and **the existing production signing certificate**. It must pass API 25 / API 29 emulator tests, byte-for-byte F-Droid Java 25 source reproducibility and [physical Fire TV Stick 4K (Fire OS 6) acceptance](V0.4.0-RELEASE-CANDIDATE.md) **before publication**. The new [signed RC workflow](../.github/workflows/release-candidate.yml) produces an Actions QA artifact without publishing a GitHub Release or submitting to F-Droid. The official `v0.4.0` GitHub Release is a **stable release**, not a pre-release. Separately, the [F-Droid submission workflow](../.github/workflows/fdroid-submit.yml) is manually triggered only, defaults to dry run, and never starts from a tag push or GitHub release.
+Published release tags and APKs are immutable: never rebuild or retag an existing release. The current release candidate, **v0.5.0** (versionCode **15**), retains the application ID, minSdk 22, Java 25 build toolchain and existing production signing certificate.
+
+Before publishing a runtime change, require green Android CI and device smoke tests on API 22, 25, 29 and 35, an independently reproducible source build, and physical-device acceptance on Fire TV and a tablet. For track transitions, include the [compatibility and rendering checks](TRACK_TRANSITIONS.md). Standard background switching is not proven crash-free; test it as the default and verify that opting out restores native rendering.
+
+The [signed RC workflow](../.github/workflows/release-candidate.yml) runs on a version-matched branch such as `rc/v0.5.0`. It independently verifies source reproducibility before signing and stores the APK as an Actions QA artifact only. It does not publish a release or submit to F-Droid. Use the same reviewed source for the final candidate and release; repeat acceptance if runtime code changes.
+
+GitHub releases are stable releases, not pre-releases. The [F-Droid submission workflow](../.github/workflows/fdroid-submit.yml) is separate, manually triggered only, defaults to dry run and never starts from a tag push or GitHub release. Do not submit to F-Droid without an explicit decision.
 
 ## 1. Create and safeguard your release keystore
 
@@ -42,11 +48,11 @@ Secrets are made available only to the release job; pull request CI does not use
 
 ## 3. Cut a release
 
-1. Confirm Android CI on `main` is green.
-2. Update both `versionCode` (integer, must increase for updates) and `versionName` (e.g. `0.1.0`) in `app/build.gradle`.
-3. Merge any necessary updates to `main`.
+1. Update both `versionCode` (integer, must increase for updates) and `versionName` in `app/build.gradle`.
+2. Verify the release candidate as described above; merge the accepted source to `main`.
+3. Confirm Android CI on `main` is green and the release source matches the accepted candidate.
 4. Tag the desired commit: `git tag v0.1.0` and `git push origin v0.1.0`. Alternatively, push a dedicated branch named `publish/v0.1.0` at the chosen source commit to build and publish directly via GitHub Actions; the workflow creates the release tag at that commit.
-5. Watch the **Publish Android release** workflow. It checks the tag/version match, lints/tests, builds an **unsigned** release APK, signs it with the existing production key using Android build-tools **34.0.0**, verifies the certificate fingerprint and `apksigcopier` signature-copy compatibility, and uploads `lyrion-display-vX.Y.Z.apk` plus its `.sha256` to a GitHub **pre-release**. The title is `Lyrion Display vX.Y.Z`.
+5. Watch the **Publish Android release** workflow. It checks the tag/version match, lints/tests, builds an **unsigned** release APK, signs it with the existing production key using Android build-tools **34.0.0**, verifies the certificate fingerprint and `apksigcopier` signature-copy compatibility, and uploads `lyrion-display-vX.Y.Z.apk` plus its `.sha256` to a stable GitHub **Release**. The title is `Lyrion Display vX.Y.Z`.
 
 The `apksigcopier` check compares the signed APK to its original unsigned input. It **does not** replace an independent F-Droid source-build verification of the exact tagged release. Follow the [F-Droid packaging checklist](FDROID_PACKAGING.md) before submitting a F-Droid metadata change. **No F-Droid submission is triggered by this release workflow.**
 
