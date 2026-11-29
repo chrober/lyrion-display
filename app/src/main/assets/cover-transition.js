@@ -286,6 +286,35 @@
         if(parts.progress)nodes.push(parts.progress);
         return nodes;
     }
+    function trackIdentity(parts) {
+        // Only stable track metadata participates in the identity. Neither
+        // elapsed time, buffer/fill widths, rating nor technical-format
+        // updates should restart the animation.
+        var metadata=[];
+        for(var i=0;i<parts.track.children.length;i++){
+            var child=parts.track.children[i];
+            if(child.tagName==='P' && (child.classList.contains('np-title') ||
+                child.classList.contains('np-text') || child.classList.contains('np-text-landscape')))
+                metadata.push(child.textContent.replace(/\s+/g,' ').trim());
+        }
+        var position=null;
+        for(var j=0;j<parts.extra.length;j++){
+            var node=parts.extra[j];
+            if(!node.classList.contains('np-tech'))continue;
+            // Material renders the queue counter after the technical <obj>.
+            // Ignore the queue length; adding tracks must not start a fade.
+            var direct='';
+            for(var k=0;k<node.childNodes.length;k++)
+                if(node.childNodes[k].nodeType===3)direct+=node.childNodes[k].nodeValue;
+            var match=/(\d+)\s*\/\s*\d+\s*$/.exec(direct);
+            if(match)position=match[1];
+        }
+        return {metadata:JSON.stringify(metadata),position:position};
+    }
+    function changedTrack(a,b) {
+        return a.metadata!==b.metadata ||
+            (a.position!==null && b.position!==null && a.position!==b.position);
+    }
     function captureVisual(img) {
         var parts=visualParts();
         if (!parts) return null;
@@ -328,6 +357,7 @@
         var progress=captureProgress(parts.progress);
         if(progress)extras.push(progress);
         return {parts:parts,text:text,bg:bg,bgImage:parts.bg.style.backgroundImage,extras:extras,masked:[],fading:[],
+            identity:trackIdentity(parts),artworkHeld:false,
             scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
     }
     function absoluteUrl(url) {
@@ -390,7 +420,7 @@
         }
         for(var j=0;j<v.masked.length;j++)v.masked[j].removeAttribute(VISUAL_WAIT);
         v.masked=[];
-        v.parts.bg.removeAttribute(VISUAL_WAIT);
+        if(v.artworkHeld)v.parts.bg.removeAttribute(VISUAL_WAIT);
         v.text.style.opacity='0';
         for(var k=0;k<v.extras.length;k++)v.extras[k].clone.style.opacity='0';
     }
@@ -399,7 +429,7 @@
         var v=visualOverlay;
         for(var i=0;i<v.masked.length;i++)v.masked[i].removeAttribute(VISUAL_WAIT);
         for(var j=0;j<v.fading.length;j++)v.fading[j].removeAttribute(TEXT_FADE);
-        v.parts.bg.removeAttribute(VISUAL_WAIT);
+        if(v.artworkHeld)v.parts.bg.removeAttribute(VISUAL_WAIT);
         if(v.text.parentNode)v.text.parentNode.removeChild(v.text);
         for(var k=0;k<v.extras.length;k++){
             var clone=v.extras[k].clone;
@@ -408,7 +438,7 @@
         if(v.bg && v.bg.parentNode)v.bg.parentNode.removeChild(v.bg);
         visualOverlay=null;
     }
-    function holdVisual(img) {
+    function holdVisual(img,includeArtwork) {
         var v=previous.visual, parts=visualParts();
         if (!v || !parts || v.parts.track!==parts.track || v.parts.wrapper!==parts.wrapper ||
             v.parts.bg!==parts.bg || v.parts.bgParent!==parts.bgParent ||
@@ -425,6 +455,8 @@
             } else extra.parent.appendChild(extra.clone);
         }
         maskText(v,parts);
+        if(!includeArtwork)return true;
+        v.artworkHeld=true;
         if (v.bg) {
             v.bg.style.transition='none';
             v.bg.style.opacity='1';
@@ -479,7 +511,7 @@
     function showPrevious(img) {
         if (!previous || previous.parent !== img.parentNode ||
             !sameGeometry(previous.geometry,geometry(img))) return;
-        if (!holdVisual(img)) { disable('changed-layout'); return; }
+        if (!holdVisual(img,true)) { disable('changed-layout'); return; }
         overlay = previous.canvas;
         overlay.style.transition='none'; overlay.style.opacity='1';
         // Attach before masking the native replacement. MutationObserver runs
@@ -499,32 +531,45 @@
             previous=next;
             state.ready=true;
             if (!overlay) return;
-            var old=overlay, bg=visualOverlay && visualOverlay.bg;
-            // Start all artwork and text fades in the same frame.
-            var v=visualOverlay, transition='opacity '+duration+'ms ease-in-out';
-            old.style.transition=transition;
-            if(bg)bg.style.transition=transition;
-            v.text.style.transition=transition;
-            for(var i=0;i<v.extras.length;i++)v.extras[i].clone.style.transition=transition;
-            frame=requestAnimationFrame(function(){
-                frame=undefined;
-                if (overlay!==old || stopped) return;
-                try {
-                    if(waitingImage)waitingImage.removeAttribute(WAIT);
-                    waitingImage=null;
-                    var parts=visualParts();
-                    if(!parts){disable('unsupported-dom');return;}
-                    startTextFade(v,parts);
-                    if(mode==='sync')beginBackgroundSwitch(parts);
-                    old.style.opacity='0';
-                    if(bg)bg.style.opacity='0';
-                    clearTimeout(fadeTimer);
-                    fadeTimer=setTimeout(function(){if(overlay===old)removeOverlay();},duration+100);
-                } catch(e) { disable('render-fallback'); }
-            });
-            // Safety bound for a hidden/stalled document whose frame never runs.
-            fadeTimer=setTimeout(function(){if(overlay===old)removeOverlay();},duration+2000);
+            beginVisualFade(visualOverlay,overlay);
         } catch(e) { disable('render-fallback'); }
+    }
+    function beginVisualFade(v,old) {
+        // Shared timeline for full artwork transitions and metadata-only
+        // transitions. No canvas is attached and no background attribute,
+        // URL or opacity is changed when the cover stays the same.
+        var bg=v.artworkHeld?v.bg:null;
+        var transition='opacity '+duration+'ms ease-in-out';
+        if(old)old.style.transition=transition;
+        if(bg)bg.style.transition=transition;
+        v.text.style.transition=transition;
+        for(var i=0;i<v.extras.length;i++)v.extras[i].clone.style.transition=transition;
+        frame=requestAnimationFrame(function(){
+            frame=undefined;
+            if(visualOverlay!==v || stopped)return;
+            try {
+                if(waitingImage)waitingImage.removeAttribute(WAIT);
+                waitingImage=null;
+                var parts=visualParts();
+                if(!parts){disable('unsupported-dom');return;}
+                startTextFade(v,parts);
+                if(v.artworkHeld && mode==='sync')beginBackgroundSwitch(parts);
+                if(old)old.style.opacity='0';
+                if(bg)bg.style.opacity='0';
+                clearTimeout(fadeTimer);
+                fadeTimer=setTimeout(function(){if(visualOverlay===v)removeOverlay();},duration+100);
+            } catch(e) { disable('render-fallback'); }
+        });
+        // Safety bound for a hidden/stalled document whose frame never runs.
+        fadeTimer=setTimeout(function(){if(visualOverlay===v)removeOverlay();},duration+2000);
+    }
+    function fadeSameArtwork(img,visual) {
+        // Capture the incoming state before masking it, and cancel any
+        // in-progress transition before installing the previous text.
+        removeOverlay();
+        if(!holdVisual(img,false)){disable('changed-layout');return;}
+        previous.visual=visual;
+        beginVisualFade(visualOverlay,null);
     }
     function onLoad() {
         var img=listeningImage, url=source, token=serial;
@@ -563,7 +608,7 @@
                     parts.bg.style.backgroundImage!==bgHold.target ||
                     !parts.bg.classList.contains('np-bgnd-cover')))
                     clearBackgroundHold();
-                if(waitingImage)maskText(visualOverlay,parts);
+                if(waitingImage || (frame!==undefined && !visualOverlay.fading.length))maskText(visualOverlay,parts);
                 else if(visualOverlay.fading.length) {
                     // Unexpected replacement of a live incoming element
                     // during the fade: clean up rather than leave stale text.
@@ -575,13 +620,16 @@
                 }
             }
             if (!force && next===image && url===source) {
-                // Same-album metadata is immediately native. Refresh the
-                // detached snapshot so the next different cover holds the
-                // most recent displayed text, not the first track of an album.
+                // A new track may reuse exactly the same cover URL.
+                // Keep the images native and fade only track information
+                // and progress. Ordinary time/buffer updates just refresh
+                // the detached snapshot, including during a live fade.
                 if (previous && previous.url===url && !waitingImage) {
                     var visual=captureVisual(next);
                     if(!visual){disable('unsupported-dom');return;}
-                    previous.visual=visual;
+                    if(changedTrack(previous.visual.identity,visual.identity))
+                        fadeSameArtwork(next,visual);
+                    else previous.visual=visual;
                 }
                 return;
             }

@@ -420,19 +420,61 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
-    @Test public void sameAlbumTextRemainsImmediateAndUpdatesHeldSnapshot() throws Exception {
+    @Test public void sameAlbumFadesTrackContentWithoutChangingEitherArtwork() throws Exception {
+        for (String mode : new String[]{"sync", "crossfade"}) {
+            try (Fixture f = new Fixture("6.5.0", true)) {
+                f.install(mode);
+                f.await(READY, "true");
+                f.eval("window.oldCover=document.querySelector('img.np-cover');"
+                        + "window.oldBg=document.querySelector('.np-bgnd>div');"
+                        + "window.oldBgImage=window.oldBg.style.backgroundImage");
+                f.eval("(function(){document.querySelector('#np-track-info .np-title').textContent='Same album';"
+                        + "document.querySelector('.np-tech').textContent='MP3 2 / 8';"
+                        + "document.querySelector('.np-pos').textContent='0:01';"
+                        + "document.querySelector('.np-duration').textContent='5:00';"
+                        + "document.querySelector('#pos-slider .value').style.width='0%';"
+                        + "return true;})()");
+                f.await("!!document.querySelector('#np-track-info[data-lyrion-text-fade]')", "true");
+                assertEquals("\"Old track\"", f.eval(
+                        "document.querySelector('[data-lyrion-visual-overlay=text] .np-title').textContent"));
+                assertEquals("\"3:42\"", f.eval("document.querySelector('[data-lyrion-visual-overlay=extra-text].np-pos').textContent"));
+                assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=progress]')"
+                        + "&& document.getElementById('pos-slider').hasAttribute('data-lyrion-text-fade')"));
+                assertEquals("true", f.eval("window.oldCover===document.querySelector('img.np-cover')"
+                        + "&&window.oldBg===document.querySelector('.np-bgnd>div')"
+                        + "&&window.oldBg.style.backgroundImage===window.oldBgImage"
+                        + "&&getComputedStyle(window.oldCover).visibility==='visible'"
+                        + "&&getComputedStyle(window.oldBg).visibility==='visible'"
+                        + "&&!document.querySelector('[data-lyrion-cover-overlay],[data-lyrion-cover-wait],"
+                        + "[data-lyrion-visual-overlay=background],[data-lyrion-bg-hold]')"));
+                f.eval("document.querySelector('.np-pos:not([data-lyrion-visual-overlay])').textContent='0:02';"
+                        + "document.querySelector('#pos-slider .value').style.width='10%'");
+                f.await("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-text-fade]')", "false");
+                // Time, buffer and queue length updates must remain live.
+                f.eval("document.querySelector('.np-pos').textContent='0:03';"
+                        + "document.querySelector('#pos-slider .buffer').style.width='30%';"
+                        + "document.querySelector('.np-tech').textContent='MP3 2 / 9'");
+                assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-text-fade]')"));
+                // A subsequent different cover still holds the latest track.
+                f.replaceCover();
+                f.await(MASKED, "true");
+                assertEquals("\"Same album\"", f.eval(
+                        "document.querySelector('[data-lyrion-visual-overlay=text] .np-title').textContent"));
+                f.release.countDown();
+                f.await(OVERLAY, "false");
+            }
+        }
+    }
+
+    @Test public void repeatedTitleWithDifferentQueuePositionFadesWithoutArtwork() throws Exception {
         try (Fixture f = new Fixture("6.5.0", true)) {
-            f.install();
+            f.install("sync");
             f.await(READY, "true");
-            f.eval("document.querySelector('#np-track-info .np-title').textContent='Same album'");
-            f.await("document.querySelector('#np-track-info .np-title').textContent", "\"Same album\"");
-            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait]')"));
-            f.replaceCover();
-            f.await(MASKED, "true");
-            assertEquals("\"Same album\"", f.eval(
-                    "document.querySelector('[data-lyrion-visual-overlay=text] .np-title').textContent"));
-            f.release.countDown();
-            f.await(OVERLAY, "false");
+            f.eval("document.querySelector('.np-tech').lastChild.nodeValue=' 2 / 8'");
+            f.await("!!document.querySelector('#np-track-info[data-lyrion-text-fade]')", "true");
+            assertEquals("false", f.eval(MASKED));
+            assertEquals("false", f.eval(OVERLAY));
+            f.await("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-text-fade]')", "false");
         }
     }
 
