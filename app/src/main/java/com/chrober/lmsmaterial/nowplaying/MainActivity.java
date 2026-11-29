@@ -364,23 +364,22 @@ public final class MainActivity extends Activity {
         Spinner backgroundTransitionSpinner = new Spinner(this);
         List<String> backgroundModes = new ArrayList<>();
         backgroundModes.add("Crossfade");
-        backgroundModes.add("Soft dimming");
         backgroundModes.add("Synchronized switch");
         backgroundModes.add("No transition");
-        String[] backgroundModeKeys = {"crossfade", "dim", "sync", "none"};
+        String[] backgroundModeKeys = {"crossfade", "sync", "none"};
         String[] backgroundModeHelp = {
-                "Smoothly blends background images. May cause slow transitions or crashes on older devices.",
-                "Briefly dims the background during the image change.",
-                "Switches the background image halfway through the cover transition.",
+                "Smoothly blends background images. May cause performance or stability issues on older devices.",
+                "Switches the background image halfway through the cover transition without blending.",
                 "Uses Material Skin's original background image change."
         };
         ArrayAdapter<String> backgroundAdapter = themedSpinnerAdapter(backgroundModes);
         backgroundAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         backgroundTransitionSpinner.setAdapter(backgroundAdapter);
         backgroundTransitionSpinner.setContentDescription("Background transition");
-        int selectedBackgroundMode = 0;
+        String savedBackgroundMode = backgroundTransitionMode();
+        int selectedBackgroundMode = 1;
         for (int i = 0; i < backgroundModeKeys.length; i++)
-            if (backgroundModeKeys[i].equals(backgroundTransitionMode())) selectedBackgroundMode = i;
+            if (backgroundModeKeys[i].equals(savedBackgroundMode)) selectedBackgroundMode = i;
         backgroundTransitionSpinner.setSelection(selectedBackgroundMode);
         backgroundTransitionSpinner.setEnabled(backgroundCheckbox.isChecked());
         add(content, framedControl(backgroundTransitionSpinner), 4, 8);
@@ -719,7 +718,11 @@ public final class MainActivity extends Activity {
 
     /** Return with persisted options, preserving the last valid connection. */
     private String backgroundTransitionMode() {
-        return CoverTransition.normalizeMode(prefs.getString(KEY_BACKGROUND_TRANSITION, "crossfade"));
+        String saved = prefs.getString(KEY_BACKGROUND_TRANSITION, "sync");
+        String normalized = CoverTransition.normalizeMode(saved);
+        if (!normalized.equals(saved))
+            prefs.edit().putString(KEY_BACKGROUND_TRANSITION, normalized).apply();
+        return normalized;
     }
 
     private void returnToNowPlaying() {

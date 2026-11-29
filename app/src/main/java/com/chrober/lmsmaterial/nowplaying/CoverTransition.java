@@ -14,12 +14,12 @@ final class CoverTransition {
     private CoverTransition() { }
 
     static String normalizeMode(String mode) {
-        return "dim".equals(mode) || "sync".equals(mode) || "none".equals(mode)
-                ? mode : "crossfade";
+        // Migrate the removed experimental dim mode and unknown values.
+        return "crossfade".equals(mode) || "none".equals(mode) ? mode : "sync";
     }
 
     static String javascript(Context context) throws IOException {
-        return javascript(context, "crossfade");
+        return javascript(context, "sync");
     }
 
     static String javascript(Context context, String mode) throws IOException {
@@ -30,7 +30,7 @@ final class CoverTransition {
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
             // Mode is normalized to a fixed allowlist before injection.
             return new String(output.toByteArray(), StandardCharsets.UTF_8)
-                    .replace("/*__BACKGROUND_MODE__*/'crossfade'", "'" + normalizeMode(mode) + "'");
+                    .replace("/*__BACKGROUND_MODE__*/'sync'", "'" + normalizeMode(mode) + "'");
         }
     }
 

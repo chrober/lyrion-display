@@ -7,7 +7,7 @@
  */
 (function () {
     'use strict';
-    var requestedMode=/*__BACKGROUND_MODE__*/'crossfade';
+    var requestedMode=/*__BACKGROUND_MODE__*/'sync';
     if (window.__lyrionCoverTransition) {
         if(typeof window.__lyrionCoverTransition.setMode==='function')
             window.__lyrionCoverTransition.setMode(requestedMode);
@@ -16,7 +16,7 @@
     var mode=requestedMode;
     var state = window.__lyrionCoverTransition = {status: 'checking', ready: false, backgroundMode:mode};
     state.setMode=function(next){
-        if(next!=='crossfade' && next!=='dim' && next!=='sync' && next!=='none')return;
+        if(next!=='crossfade' && next!=='sync' && next!=='none')return;
         if(next===mode)return;
         mode=next;state.backgroundMode=next;
         // A reused WebView receives the new preference without navigation.
@@ -30,7 +30,7 @@
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
     var TEXT_FADE = 'data-lyrion-text-fade';
     var duration = 1500, loadLimit = 8000;
-    var BG_HOLD='data-lyrion-bg-hold', bgRule, bgTimer, bgHold=null, dimLayer=null;
+    var BG_HOLD='data-lyrion-bg-hold', bgRule, bgTimer, bgHold=null;
 
     function report(status) {
         state.status = status;
@@ -340,8 +340,6 @@
     function clearBackgroundHold() {
         clearTimeout(bgTimer);
         releaseBackgroundUrl();
-        if(dimLayer && dimLayer.parentNode)dimLayer.parentNode.removeChild(dimLayer);
-        dimLayer=null;
     }
     function holdBackground(v,parts,img) {
         // Only override the URL if the old and new artwork correspond exactly
@@ -363,18 +361,6 @@
         if(bgHold.node!==parts.bg || !parts.bg.classList.contains('np-bgnd-cover') ||
             parts.bg.style.backgroundImage!==bgHold.target){
             clearBackgroundHold();return;
-        }
-        if(mode==='dim'){
-            // A plain unfiltered viewport-sized sibling, behind the native
-            // foreground. No opacity or filter changes on Material's image.
-            dimLayer=document.createElement('div');
-            dimLayer.setAttribute(VISUAL_OVERLAY,'dimming');
-            dimLayer.setAttribute('aria-hidden','true');
-            dimLayer.style.cssText='position:fixed;top:0;left:0;right:0;bottom:0;'+
-                'margin:0;pointer-events:none;background:#000;opacity:0;'+
-                'filter:none;backdrop-filter:none;-webkit-backdrop-filter:none;'+
-                'transform:none;box-shadow:none;animation:lyrionBackgroundDim '+duration+'ms ease-in-out both;';
-            parts.bgParent.appendChild(dimLayer);
         }
         bgTimer=setTimeout(releaseBackgroundUrl,duration/2);
     }
@@ -439,7 +425,7 @@
             parts.bgParent.appendChild(v.bg);
         }
         if(mode==='crossfade')parts.bg.setAttribute(VISUAL_WAIT,'');
-        else if(mode==='dim'||mode==='sync')holdBackground(v,parts,img);
+        else if(mode==='sync')holdBackground(v,parts,img);
         return true;
     }
     function geometry(img) {
@@ -522,7 +508,7 @@
                 var parts=visualParts(img);
                 if(!parts){disable('unsupported-dom');return;}
                 startTextFade(v,parts);
-                if(mode==='dim'||mode==='sync')beginBackgroundSwitch(parts);
+                if(mode==='sync')beginBackgroundSwitch(parts);
                 old.style.opacity='0';
                 if(bg)bg.style.opacity='0';
                 clearTimeout(fadeTimer);
@@ -567,7 +553,7 @@
                 }
                 if((bgHold && (bgHold.node!==parts.bg ||
                     parts.bg.style.backgroundImage!==bgHold.target)) ||
-                    ((bgHold||dimLayer) && !parts.bg.classList.contains('np-bgnd-cover')))
+                    (bgHold && !parts.bg.classList.contains('np-bgnd-cover')))
                     clearBackgroundHold();
                 if(waitingImage)maskText(visualOverlay,parts);
                 else if(visualOverlay.fading.length) {
@@ -647,7 +633,6 @@
             parent=first.parentNode;
             style=document.createElement('style');
             style.textContent='.np-bgnd .np-bgnd-cover['+BG_HOLD+']{}'+
-                '@keyframes lyrionBackgroundDim{0%,100%{opacity:0;}50%{opacity:.6;}}'+
                 'img['+WAIT+'],['+VISUAL_WAIT+']{visibility:hidden!important;}'+
                 '@keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
                 '['+TEXT_FADE+']{animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}';

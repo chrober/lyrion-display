@@ -270,8 +270,26 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
+    @Test public void defaultBackgroundModeAndLegacyPreference() throws Exception {
+        assertEquals("sync", CoverTransition.normalizeMode(null));
+        assertEquals("sync", CoverTransition.normalizeMode("dim"));
+        assertEquals("sync", CoverTransition.normalizeMode("sync"));
+        assertEquals("sync", CoverTransition.normalizeMode("unknown"));
+        assertEquals("crossfade", CoverTransition.normalizeMode("crossfade"));
+        assertEquals("none", CoverTransition.normalizeMode("none"));
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext()));
+            f.await(READY, "true");
+            f.await("window.__lyrionCoverTransition.backgroundMode", "\"sync\"");
+            f.install("crossfade");
+            f.await("window.__lyrionCoverTransition.backgroundMode", "\"crossfade\"");
+            f.install("dim");
+            f.await("window.__lyrionCoverTransition.backgroundMode", "\"sync\"");
+        }
+    }
+
     @Test public void nativeBackgroundModesAndReuse() throws Exception {
-        for (String mode : new String[]{"none", "sync", "dim"}) {
+        for (String mode : new String[]{"none", "sync"}) {
             try (Fixture f = new Fixture("6.5.0", true)) {
                 f.install();
                 f.await(READY, "true");
@@ -290,10 +308,6 @@ public final class CoverTransitionSmokeTest {
                         "getComputedStyle(document.querySelector('.np-bgnd>div')).backgroundImage===window.oldBackground"));
                 f.release.countDown();
                 f.await(MASKED, "false");
-                if ("dim".equals(mode)) {
-                    f.await("!!document.querySelector('[data-lyrion-visual-overlay=dimming]')", "true");
-                    assertEquals("\"none\"",f.eval("getComputedStyle(document.querySelector('[data-lyrion-visual-overlay=dimming]')).filter"));
-                }
                 f.await("!!document.querySelector('[data-lyrion-bg-hold]')", "false");
                 f.await(OVERLAY, "false");
                 assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay],[data-lyrion-visual-wait],[data-lyrion-bg-hold]')"));
