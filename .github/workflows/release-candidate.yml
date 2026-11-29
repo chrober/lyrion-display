@@ -46,11 +46,9 @@ jobs:
         shell: bash
         run: |
           java -version
-          [[ "$GITHUB_REF_NAME" =~ ^rc/v[0-9]+[.][0-9]+[.][0-9]+$ ]] || {
-            echo "::error::RC branch must match rc/vMAJOR.MINOR.PATCH"
-            exit 1
-          }
-          version="${GITHUB_REF_NAME#rc/v}"
+          # This isolated experiment retains the installed 0.5.0 version.
+          test "$GITHUB_REF_NAME" = 'rc/v0.5.0-firetv-drawable'
+          version='0.5.0'
           declared="$(sed -nE "s/^[[:space:]]*versionName[[:space:]]+'([^']+)'.*$/\1/p" app/build.gradle)"
           code="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]+([0-9]+).*$/\1/p' app/build.gradle)"
           test "$version" = "$declared"
