@@ -315,7 +315,7 @@
         return a.metadata!==b.metadata ||
             (a.position!==null && b.position!==null && a.position!==b.position);
     }
-    function captureVisual(img) {
+    function captureVisual() {
         var parts=visualParts();
         if (!parts) return null;
         var t=parts.track, r=t.getBoundingClientRect(), css=getComputedStyle(t);
@@ -504,7 +504,7 @@
         c.style.width=g.width+'px'; c.style.height=g.height+'px';
         c.style.borderRadius=css.borderRadius; c.style.boxShadow=css.boxShadow;
         c.style.backgroundColor=css.backgroundColor;
-        var visual=captureVisual(img);
+        var visual=captureVisual();
         if (!visual) return null;
         return {canvas:c,url:url,geometry:g,parent:img.parentNode,visual:visual};
     }
@@ -625,7 +625,7 @@
                 // and progress. Ordinary time/buffer updates just refresh
                 // the detached snapshot, including during a live fade.
                 if (previous && previous.url===url && !waitingImage) {
-                    var visual=captureVisual(next);
+                    var visual=captureVisual();
                     if(!visual){disable('unsupported-dom');return;}
                     if(changedTrack(previous.visual.identity,visual.identity))
                         fadeSameArtwork(next,visual);
