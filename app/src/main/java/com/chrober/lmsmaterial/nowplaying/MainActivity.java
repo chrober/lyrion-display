@@ -379,19 +379,19 @@ public final class MainActivity extends Activity {
         add(backgroundTransitionControls, label("Background transition", 15, SUBTEXT, false), 3, 0);
         Spinner backgroundTransitionSpinner = new Spinner(this);
         List<String> backgroundModes = new ArrayList<>();
+        backgroundModes.add("Standard");
         backgroundModes.add("Crossfade");
-        backgroundModes.add("Synchronized switch");
-        String[] backgroundModeKeys = {"crossfade", "sync"};
+        String[] backgroundModeKeys = {"sync", "crossfade"};
         String[] backgroundModeHelp = {
-                "Smoothly blends background images. May cause slowdowns or crashes on some devices.",
-                "Switches the background image halfway through the cover transition. Reduces GPU load and may improve stability on older devices."
+                "Changes the background image halfway through the cover transition. Reduces GPU load and may improve stability on older devices.",
+                "Smoothly blends background images. May cause slowdowns or crashes on some devices."
         };
         ArrayAdapter<String> backgroundAdapter = themedSpinnerAdapter(backgroundModes);
         backgroundAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         backgroundTransitionSpinner.setAdapter(backgroundAdapter);
         backgroundTransitionSpinner.setContentDescription("Background transition");
         String savedBackgroundMode = backgroundTransitionMode();
-        int selectedBackgroundMode = 1;
+        int selectedBackgroundMode = 0;
         for (int i = 0; i < backgroundModeKeys.length; i++)
             if (backgroundModeKeys[i].equals(savedBackgroundMode)) selectedBackgroundMode = i;
         backgroundTransitionSpinner.setSelection(selectedBackgroundMode);

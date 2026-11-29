@@ -1,4 +1,4 @@
-/* Experimental, fail-closed Material Skin 6.5.0 /np-only cover transition.
+/* Optional, fail-closed Material Skin 6.5.0 /np-only cover transition.
  * No Vue hooks, server preference changes or persistent client preferences.
  * Keep a detached snapshot of the last fully loaded foreground cover and its
  * matching track text/background. On the same Vue DOM update, hold the old
@@ -95,14 +95,14 @@
         if (p.querySelectorAll('img.np-cover').length !== 1 ||
             getComputedStyle(p).position !== 'relative' ||
             getComputedStyle(img).objectFit !== 'contain') return null;
-        if (!visualParts(img)) return null;
+        if (!visualParts()) return null;
         return img;
     }
 
     // Only the known 6.5.0 expanded-page contract is supported. No Vue state
     // or native text/URLs are rewritten, and a background-off element remains
     // a valid part of the contract.
-    function visualParts(img) {
+    function visualParts() {
         var page=app.querySelector('#np-page');
         if (!page) return null;
         var tracks=page.querySelectorAll('#np-track-info');
@@ -287,7 +287,7 @@
         return nodes;
     }
     function captureVisual(img) {
-        var parts=visualParts(img);
+        var parts=visualParts();
         if (!parts) return null;
         var t=parts.track, r=t.getBoundingClientRect(), css=getComputedStyle(t);
         var text=markClone(t.cloneNode(true),'text');
@@ -409,7 +409,7 @@
         visualOverlay=null;
     }
     function holdVisual(img) {
-        var v=previous.visual, parts=visualParts(img);
+        var v=previous.visual, parts=visualParts();
         if (!v || !parts || v.parts.track!==parts.track || v.parts.wrapper!==parts.wrapper ||
             v.parts.bg!==parts.bg || v.parts.bgParent!==parts.bgParent ||
             v.parts.controls!==parts.controls) return false;
@@ -509,16 +509,18 @@
             frame=requestAnimationFrame(function(){
                 frame=undefined;
                 if (overlay!==old || stopped) return;
-                if(waitingImage)waitingImage.removeAttribute(WAIT);
-                waitingImage=null;
-                var parts=visualParts(img);
-                if(!parts){disable('unsupported-dom');return;}
-                startTextFade(v,parts);
-                if(mode==='sync')beginBackgroundSwitch(parts);
-                old.style.opacity='0';
-                if(bg)bg.style.opacity='0';
-                clearTimeout(fadeTimer);
-                fadeTimer=setTimeout(function(){if(overlay===old)removeOverlay();},duration+100);
+                try {
+                    if(waitingImage)waitingImage.removeAttribute(WAIT);
+                    waitingImage=null;
+                    var parts=visualParts();
+                    if(!parts){disable('unsupported-dom');return;}
+                    startTextFade(v,parts);
+                    if(mode==='sync')beginBackgroundSwitch(parts);
+                    old.style.opacity='0';
+                    if(bg)bg.style.opacity='0';
+                    clearTimeout(fadeTimer);
+                    fadeTimer=setTimeout(function(){if(overlay===old)removeOverlay();},duration+100);
+                } catch(e) { disable('render-fallback'); }
             });
             // Safety bound for a hidden/stalled document whose frame never runs.
             fadeTimer=setTimeout(function(){if(overlay===old)removeOverlay();},duration+2000);
@@ -551,15 +553,15 @@
                 return;
             }
             if(visualOverlay) {
-                var parts=visualParts(next), held=visualOverlay.parts;
+                var parts=visualParts(), held=visualOverlay.parts;
                 if(!parts || parts.track!==held.track || parts.wrapper!==held.wrapper ||
                     parts.bg!==held.bg || parts.bgParent!==held.bgParent ||
                     parts.controls!==held.controls) {
                     disable('changed-layout');return;
                 }
-                if((bgHold && (bgHold.node!==parts.bg ||
-                    parts.bg.style.backgroundImage!==bgHold.target)) ||
-                    (bgHold && !parts.bg.classList.contains('np-bgnd-cover')))
+                if(bgHold && (bgHold.node!==parts.bg ||
+                    parts.bg.style.backgroundImage!==bgHold.target ||
+                    !parts.bg.classList.contains('np-bgnd-cover')))
                     clearBackgroundHold();
                 if(waitingImage)maskText(visualOverlay,parts);
                 else if(visualOverlay.fading.length) {
@@ -585,6 +587,7 @@
             }
             cancelPending(); removeOverlay();
             if (force || (previous && !sameGeometry(previous.geometry,geometry(next)))) previous=null;
+            state.ready=false;
             image=next; parent=p; source=url;
             if (previous && previous.url!==url) showPrevious(next);
             if(stopped)return;
@@ -596,7 +599,7 @@
     }
     function onResize() { sync(true); }
     function relevant(records) {
-        var parts=previous && previous.visual ? previous.visual.parts : (image && visualParts(image));
+        var parts=previous && previous.visual ? previous.visual.parts : (image && visualParts());
         for (var i=0;i<records.length;i++) {
             var r=records[i], t=r.target, e=t.nodeType===1?t:t.parentElement;
             if(!e)continue;
