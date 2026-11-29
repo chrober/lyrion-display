@@ -383,8 +383,8 @@ public final class MainActivity extends Activity {
         backgroundModes.add("Synchronized switch");
         String[] backgroundModeKeys = {"crossfade", "sync"};
         String[] backgroundModeHelp = {
-                "Smoothly blends background images. May cause performance or stability issues on older devices.",
-                "Switches the background image halfway through the cover transition without blending."
+                "Smoothly blends background images. May cause slowdowns or crashes on some devices.",
+                "Switches the background image halfway through the cover transition. Reduces GPU load and may improve stability on older devices."
         };
         ArrayAdapter<String> backgroundAdapter = themedSpinnerAdapter(backgroundModes);
         backgroundAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
