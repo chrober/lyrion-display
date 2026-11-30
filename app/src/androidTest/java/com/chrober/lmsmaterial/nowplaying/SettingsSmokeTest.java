@@ -310,22 +310,17 @@ public final class SettingsSmokeTest {
         }
     }
 
-    @Test public void displayResolutionVisibilityMatchesDeviceCapability() {
+    @Test public void obsoleteResolutionPreferenceIsRemovedOnUpgrade() {
+        ApplicationProvider.getApplicationContext()
+                .getSharedPreferences("material_now_playing", Context.MODE_PRIVATE)
+                .edit().putString("display_resolution", "1920x1080").commit();
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
                 View root = activity.findViewById(android.R.id.content);
-                View selector = root.findViewWithTag("settings:display_resolution");
-                boolean available = !DisplayResolution.choices(activity).isEmpty();
-                if (available) {
-                    assertNotNull(selector);
-                    assertTrue(selector.isShown());
-                    assertEquals("System default", ((android.widget.Spinner) selector).getItemAtPosition(0));
-                } else {
-                    assertNull(selector);
-                    assertNull(findText(root, "Display resolution"));
-                }
-                if (Build.VERSION.SDK_INT < 23 || !DisplayResolution.isTv(activity))
-                    assertNull(selector);
+                assertNull(root.findViewWithTag("settings:display_resolution"));
+                assertNull(findText(root, "Display resolution"));
+                assertFalse(activity.getSharedPreferences("material_now_playing", Context.MODE_PRIVATE)
+                        .contains("display_resolution"));
             });
         }
     }

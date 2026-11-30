@@ -64,7 +64,6 @@ public final class MainActivity extends Activity {
     private static final String KEY_SERVER = "server";
     private static final String KEY_PLAYER = "player_id";
     private static final String KEY_KEEP_AWAKE = "keep_awake";
-    private static final String KEY_DISPLAY_RESOLUTION = "display_resolution";
     private static final String DISPLAY_LOG_TAG = "LyrionDisplayMode";
     private static final String KEY_SHOW_PROGRESS = "show_progress";
     private static final String KEY_SHOW_TECH_INFO = "show_technical_info";
@@ -107,14 +106,12 @@ public final class MainActivity extends Activity {
     private boolean supportsAwake;
     private DisplayManager displayManager;
     private boolean displayListenerRegistered;
-    private String appliedResolution = DisplayResolutionPolicy.SYSTEM_DEFAULT;
-    private int requestedDisplayModeId;
     private final Runnable displayDiagnostics = this::logDisplayDiagnostics;
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int id) { }
         @Override public void onDisplayRemoved(int id) { }
         @Override public void onDisplayChanged(int id) {
-            if (resumed && DisplayResolution.display(MainActivity.this).getDisplayId() == id)
+            if (resumed && DisplayDiagnostics.display(MainActivity.this).getDisplayId() == id)
                 scheduleDisplayDiagnostics(500);
         }
     };
@@ -174,9 +171,11 @@ public final class MainActivity extends Activity {
         }
         // Remove obsolete experimental preferences during in-place upgrades.
         if (prefs.contains("experimental_offscreen_preraster")
-                || prefs.contains("experimental_early_now_playing")) {
+                || prefs.contains("experimental_early_now_playing")
+                || prefs.contains("display_resolution")) {
             prefs.edit().remove("experimental_offscreen_preraster")
-                    .remove("experimental_early_now_playing").apply();
+                    .remove("experimental_early_now_playing")
+                    .remove("display_resolution").apply();
         }
         resolveThemePalette();
         displayManager = (DisplayManager) getSystemService(DISPLAY_SERVICE);
@@ -221,7 +220,7 @@ public final class MainActivity extends Activity {
             displayManager.registerDisplayListener(displayListener, handler);
             displayListenerRegistered = true;
         }
-        if (displayVisible) applyDisplayResolution();
+        if (displayVisible) scheduleDisplayDiagnostics(2500);
     }
 
     @Override protected void onPause() {
@@ -554,7 +553,6 @@ public final class MainActivity extends Activity {
                 : "Not supported on this device: no applicable Android display was detected.",
                 14, SUBTEXT, false), 0, 18);
 
-        addDisplayResolutionControls(content);
         content.addView(label("NOW PLAYING CONTENT", 15, ACCENT, true));
         add(content, displayCheckbox("Show track number",
                 prefs.getBoolean(KEY_SHOW_TRACK_NUMBER, false), KEY_SHOW_TRACK_NUMBER), 6, 2);
@@ -676,53 +674,6 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void addDisplayResolutionControls(LinearLayout content) {
-        List<DisplayResolutionPolicy.Mode> choices = DisplayResolution.choices(this);
-        if (choices.isEmpty()) return;
-        add(content, label("Display resolution", 15, SUBTEXT, false), 3, 0);
-        List<String> labels = new ArrayList<>();
-        List<String> keys = new ArrayList<>();
-        labels.add("System default");
-        keys.add(DisplayResolutionPolicy.SYSTEM_DEFAULT);
-        for (DisplayResolutionPolicy.Mode mode : choices) {
-            labels.add(DisplayResolutionPolicy.label(mode));
-            keys.add(mode.resolution());
-        }
-        Spinner spinner = new Spinner(this);
-        spinner.setTag("settings:display_resolution");
-        spinner.setContentDescription("Display resolution");
-        ArrayAdapter<String> adapter = themedSpinnerAdapter(labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(adapter);
-        int selected = Math.max(0, keys.indexOf(prefs.getString(KEY_DISPLAY_RESOLUTION,
-                DisplayResolutionPolicy.SYSTEM_DEFAULT)));
-        spinner.setSelection(selected);
-        // Initial selection (including a currently unavailable saved
-        // resolution) must not overwrite the persisted preference.
-        final int[] previousSelection = {selected};
-        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                if (pos < 0 || pos >= keys.size() || pos == previousSelection[0]) return;
-                previousSelection[0] = pos;
-                prefs.edit().putString(KEY_DISPLAY_RESOLUTION, keys.get(pos)).apply();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) { }
-        });
-        add(content, framedControl(spinner), 4, 8);
-        add(content, label("Requests a preferred display resolution for this app. Lower resolutions may improve performance and stability on some devices. Switching resolutions may briefly blank the screen.",
-                14, SUBTEXT, false), 0, 18);
-    }
-
-    private void applyDisplayResolution() {
-        appliedResolution = DisplayResolution.isTv(this)
-                ? prefs.getString(KEY_DISPLAY_RESOLUTION, DisplayResolutionPolicy.SYSTEM_DEFAULT)
-                : DisplayResolutionPolicy.SYSTEM_DEFAULT;
-        // Preferences are not applied while Settings is open. Retain the
-        // current window request across Now Playing/Settings navigation.
-        requestedDisplayModeId = DisplayResolution.apply(this, appliedResolution);
-        scheduleDisplayDiagnostics(2500);
-    }
-
     private void scheduleDisplayDiagnostics(long delayMs) {
         handler.removeCallbacks(displayDiagnostics);
         handler.postDelayed(displayDiagnostics, delayMs);
@@ -730,14 +681,9 @@ public final class MainActivity extends Activity {
 
     private void logDisplayDiagnostics() {
         if (!resumed || isFinishing() || isDestroyed()) return;
-        String actual = DisplayResolution.actual(this);
-        String requested = appliedResolution != null &&
-                appliedResolution.matches("default|[0-9]{1,5}x[0-9]{1,5}")
-                ? appliedResolution : "invalid";
-        String status = DisplayResolution.requestStatus(this, appliedResolution, requestedDisplayModeId);
+        String actual = DisplayDiagnostics.actual(this);
         WebView view = browser;
-        String nativeReport = "requested=" + requested + " requestedModeId=" + requestedDisplayModeId
-                + " " + actual + " status=" + status
+        String nativeReport = actual
                 + " webView=" + (view == null ? "unavailable" : view.getWidth() + "x" + view.getHeight());
         Log.i(DISPLAY_LOG_TAG, nativeReport);
         if (view == null || !displayVisible || !browserReady) return;
@@ -1032,7 +978,7 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(hideGear);
         setFullscreen(true);
         updateWakeFlag();
-        applyDisplayResolution();
+        scheduleDisplayDiagnostics(2500);
 
         String server = ServerAddress.normalize(prefs.getString(KEY_SERVER, ""));
         String player = prefs.getString(KEY_PLAYER, "");

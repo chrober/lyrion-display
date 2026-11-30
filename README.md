@@ -37,7 +37,6 @@ This small Android wrapper provides a more convenient experience: discover a Lyr
 - **TV remote and touchscreen support:** Native, D-pad-friendly settings and a discreet gear overlay.
 - **No Save/Cancel workflow:** Valid preferences persist on change; remote Back returns to Now Playing, with safe validation for server/player changes.
 - **Keep screen awake:** Prevents the usual Android display timeout while the Now Playing screen is foregrounded, where supported.
-- **Display resolution (supported TV devices only):** Request System default or a resolution advertised by the connected display, such as 1080p. A lower output resolution may help graphics stability on some devices; the OS may ignore a mode request. Switching may briefly blank the screen. The setting is hidden on phones/tablets, API 22 and TVs with only one supported resolution.
 - **Lightweight:** No extra Lyrion server plugin, Material Skin fork, account, or playback hardware required.
 
 The clock reuses Material Skin's own localized, automatically updated toolbar clock (not a second Android clock). The clock and player name independently reveal their original Material Skin toolbar elements without custom positioning. The toolbar space is reserved when either is enabled; navigation and playback controls remain hidden. Material Skin normally restricts its desktop clock to viewports at least 1300 CSS pixels wide. The app includes a narrowly scoped Vue visibility override for smaller WebView viewports; this may need adaptation if Material Skin changes its component internals.
