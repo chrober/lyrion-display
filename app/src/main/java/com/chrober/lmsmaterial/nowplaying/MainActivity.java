@@ -381,12 +381,17 @@ public final class MainActivity extends Activity {
         add(backgroundTransitionControls, label("Background transition", 15, SUBTEXT, false), 3, 0);
         Spinner backgroundTransitionSpinner = new Spinner(this);
         List<String> backgroundModes = new ArrayList<>();
-        backgroundModes.add("Standard");
-        backgroundModes.add("Crossfade");
-        String[] backgroundModeKeys = {"sync", "crossfade"};
+        for (String effect : CoverTransition.EFFECT_LABELS) backgroundModes.add(effect);
+        String[] backgroundModeKeys = CoverTransition.EFFECT_KEYS;
         String[] backgroundModeHelp = {
                 "Changes the background image halfway through the cover transition. Reduces GPU load and may improve stability on older devices.",
-                "Smoothly blends background images. May cause slowdowns or crashes on some devices."
+                "Fades out the old background, switches the image, then fades in the new background.",
+                "Smoothly blends background images. May cause slowdowns or crashes on some devices.",
+                "Blends the backgrounds with less overlap. May cause slowdowns or crashes on some devices.",
+                "Slides and fades the background out, then in. May cause slowdowns on some devices.",
+                "Shrinks and fades the old background, then grows and fades in the new one.",
+                "Adds blur during fade out and in. May be GPU-intensive on older devices.",
+                "Reveals the new background from left to right. Falls back to Fade out / in on older WebViews."
         };
         ArrayAdapter<String> backgroundAdapter = themedSpinnerAdapter(backgroundModes);
         backgroundAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -406,18 +411,26 @@ public final class MainActivity extends Activity {
         add(trackTransitionControls, label("Track text transition", 15, SUBTEXT, false), 3, 0);
         Spinner textTransitionSpinner = new Spinner(this);
         List<String> textModes = new ArrayList<>();
-        textModes.add("Crossfade");
-        textModes.add("Fade out / in");
-        String[] textModeKeys = {"crossfade", "sequential"};
+        for (String effect : CoverTransition.EFFECT_LABELS) textModes.add(effect);
+        String[] textModeKeys = CoverTransition.EFFECT_KEYS;
         String[] textModeHelp = {
+                "Switches track text halfway through the transition.",
+                "Fades out the previous track text before fading in the new text.",
                 "Smoothly blends outgoing and incoming track text.",
-                "Fades out the previous track text before fading in the new text."
+                "Reduces the overlap of outgoing and incoming text.",
+                "Slides the old text up while fading out and the new text up while fading in.",
+                "Shrinks the old text while fading out, then grows the new text from a smaller size.",
+                "Blurs the old text while fading out, then sharpens the new text while fading in.",
+                "Reveals the new text from left to right. Falls back to Fade out / in on older WebViews."
         };
         ArrayAdapter<String> textAdapter = themedSpinnerAdapter(textModes);
         textAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         textTransitionSpinner.setAdapter(textAdapter);
         textTransitionSpinner.setContentDescription("Track text transition");
-        int selectedTextMode = "sequential".equals(trackTextTransitionMode()) ? 1 : 0;
+        int selectedTextMode = 0;
+        String savedTextMode = trackTextTransitionMode();
+        for (int i = 0; i < textModeKeys.length; i++)
+            if (textModeKeys[i].equals(savedTextMode)) selectedTextMode = i;
         textTransitionSpinner.setSelection(selectedTextMode);
         add(trackTransitionControls, framedControl(textTransitionSpinner), 4, 8);
         TextView textHelp = label(textModeHelp[selectedTextMode], 14, SUBTEXT, false);

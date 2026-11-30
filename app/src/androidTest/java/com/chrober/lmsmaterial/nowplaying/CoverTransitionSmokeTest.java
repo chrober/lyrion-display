@@ -373,6 +373,10 @@ public final class CoverTransitionSmokeTest {
         assertEquals("crossfade", CoverTransition.normalizeTextMode(null));
         assertEquals("crossfade", CoverTransition.normalizeTextMode("unknown"));
         assertEquals("sequential", CoverTransition.normalizeTextMode("sequential"));
+        for (String mode : CoverTransition.EFFECT_KEYS) {
+            assertEquals(mode, CoverTransition.normalizeTextMode(mode));
+            assertEquals(mode, CoverTransition.normalizeMode(mode));
+        }
         assertEquals(1500, CoverTransition.normalizeDuration(42));
         for (int ms : CoverTransition.DURATIONS_MS) assertEquals(ms, CoverTransition.normalizeDuration(ms));
         try (Fixture f = new Fixture("6.5.0", true)) {
@@ -419,6 +423,57 @@ public final class CoverTransitionSmokeTest {
             f.await(READY, "true");
             f.await("window.__lyrionCoverTransition.trackTextMode", "\"crossfade\"");
             f.await("window.__lyrionCoverTransition.duration", "1500");
+        }
+    }
+
+    @Test public void scaleAndFadeShrinksThenGrowsWithoutChangingProgress() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext(), "scale", "scale", 1000));
+            f.await(READY, "true");
+            f.eval("(function(){window.scaleTrace=null;var obs=new MutationObserver(function(){"
+                    + "var t=document.getElementById('np-track-info'),b=document.getElementById('pos-slider');"
+                    + "var out=document.querySelector('[data-lyrion-visual-overlay=text]');"
+                    + "if(!out||!t.hasAttribute('data-lyrion-effect')||!b.hasAttribute('data-lyrion-text-fade'))return;"
+                    + "var rules='',styles=document.querySelectorAll('style');"
+                    + "for(var i=0;i<styles.length;i++)if(styles[i].textContent.indexOf('lyrionEffect')>=0)rules+=styles[i].textContent;"
+                    + "window.scaleTrace={old:out.hasAttribute('data-lyrion-effect'),"
+                    + "bar:b.getAttribute('data-lyrion-text-fade'),barEffect:b.hasAttribute('data-lyrion-effect'),"
+                    + "shrink:rules.indexOf('scale(0.955)')>=0,normal:rules.indexOf('scale(1)')>=0,"
+                    + "enlarged:rules.indexOf('scale(1.045)')>=0,"
+                    + "artwork:!!document.querySelector('[data-lyrion-cover-overlay],[data-lyrion-bg-hold],[data-lyrion-visual-overlay=background]')};"
+                    + "obs.disconnect();});obs.observe(document.getElementById('app'),{subtree:true,attributes:true,attributeFilter:['data-lyrion-effect','data-lyrion-text-fade']});"
+                    + "document.querySelector('#np-track-info .np-title').textContent='Scale next track';return true;})()");
+            f.await("!!window.scaleTrace", "true");
+            assertEquals("true", f.eval("window.scaleTrace.old"));
+            assertEquals("\"crossfade\"", f.eval("window.scaleTrace.bar"));
+            assertEquals("false", f.eval("window.scaleTrace.barEffect"));
+            assertEquals("true", f.eval("window.scaleTrace.shrink&&window.scaleTrace.normal"));
+            assertEquals("false", f.eval("window.scaleTrace.enlarged||window.scaleTrace.artwork"));
+            f.await("!document.querySelector('[data-lyrion-effect],[data-lyrion-text-fade],[data-lyrion-visual-overlay]')", "true");
+        }
+    }
+
+    @Test public void sequentialBackgroundUsesSingleNativeLayer() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext(), "sequential", "sync", 2000));
+            f.await(READY, "true");
+            f.replaceCover();
+            f.await(MASKED, "true");
+            assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-bg-hold]')"));
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
+            f.eval("(function(){window.bgTrace=null;var obs=new MutationObserver(function(){"
+                    + "var b=document.querySelector('.np-bgnd>div'),t=document.getElementById('np-track-info');"
+                    + "if(!b.hasAttribute('data-lyrion-effect')||!t.hasAttribute('data-lyrion-effect'))return;"
+                    + "window.bgTrace={hold:b.hasAttribute('data-lyrion-bg-hold'),"
+                    + "text:t.getAttribute('data-lyrion-text-fade'),"
+                    + "duration:parseFloat(getComputedStyle(b).animationDuration||getComputedStyle(b).webkitAnimationDuration)*1000};"
+                    + "obs.disconnect();});obs.observe(document.getElementById('app'),{subtree:true,attributes:true,attributeFilter:['data-lyrion-effect']});return true;})()");
+            f.release.countDown();
+            f.await("!!window.bgTrace", "true");
+            assertEquals("true", f.eval("window.bgTrace.hold"));
+            assertEquals("\"sync\"", f.eval("window.bgTrace.text"));
+            assertEquals("2000", f.eval("window.bgTrace.duration"));
+            f.await("!document.querySelector('[data-lyrion-bg-hold],[data-lyrion-effect],[data-lyrion-text-fade],[data-lyrion-visual-overlay]')", "true");
         }
     }
 

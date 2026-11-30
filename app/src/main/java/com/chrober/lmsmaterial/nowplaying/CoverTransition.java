@@ -16,8 +16,17 @@ final class CoverTransition {
     static final int DEFAULT_DURATION_MS = 1500;
     static final int[] DURATIONS_MS = {500, 750, 1000, 1500, 2000, 2500, 3000};
 
+    static final String[] EFFECT_KEYS = {"sync", "sequential", "crossfade", "soft", "slide", "scale", "blur", "wipe"};
+    static final String[] EFFECT_LABELS = {"Standard", "Fade out / in", "Crossfade", "Soft crossfade",
+            "Slide & fade", "Scale & fade", "Blur & fade", "Wipe"};
+
+    private static String normalizeEffect(String mode, String fallback) {
+        for (String allowed : EFFECT_KEYS) if (allowed.equals(mode)) return allowed;
+        return fallback;
+    }
+
     static String normalizeTextMode(String mode) {
-        return "sequential".equals(mode) ? mode : "crossfade";
+        return normalizeEffect(mode, "crossfade");
     }
 
     static int normalizeDuration(int duration) {
@@ -27,7 +36,7 @@ final class CoverTransition {
 
     static String normalizeMode(String mode) {
         // Removed experimental modes and unknown values use sync.
-        return "crossfade".equals(mode) ? mode : "sync";
+        return normalizeEffect(mode, "sync");
     }
 
     static String javascript(Context context) throws IOException {
