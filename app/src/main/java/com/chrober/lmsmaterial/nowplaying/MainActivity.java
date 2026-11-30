@@ -430,6 +430,7 @@ public final class MainActivity extends Activity {
                 "Slides and fades the old cover up, then slides and fades the new cover in.",
                 "Shrinks and fades the old cover, then grows and fades in the new one.",
                 "Blurs the old cover and sharpens the new cover while fading. May be GPU-intensive on older devices.",
+                "Crossfades the covers while blurring the old cover and sharpening the new one. May cause slowdowns or crashes on some devices.",
                 "Reveals the new cover from left to right. Falls back to Fade out / in on older WebViews."
         };
         ArrayAdapter<String> coverAdapter = themedSpinnerAdapter(coverModes);
@@ -469,6 +470,7 @@ public final class MainActivity extends Activity {
                 "Slides and fades the background out, then in. May cause slowdowns on some devices.",
                 "Shrinks and fades the old background, then grows and fades in the new one.",
                 "Adds blur during fade out and in. May be GPU-intensive on older devices.",
+                "Crossfades two background images with additional animated blur. May cause slowdowns or crashes on some devices.",
                 "Reveals the new background from left to right. Falls back to Fade out / in on older WebViews."
         };
         ArrayAdapter<String> backgroundAdapter = themedSpinnerAdapter(backgroundModes);
@@ -500,6 +502,7 @@ public final class MainActivity extends Activity {
                 "Slides the old text up while fading out and the new text up while fading in.",
                 "Shrinks the old text while fading out, then grows the new text from a smaller size.",
                 "Blurs the old text while fading out, then sharpens the new text while fading in.",
+                "Crossfades the text while blurring the old text and sharpening the new one. May be GPU-intensive on older devices.",
                 "Reveals the new text from left to right. Falls back to Fade out / in on older WebViews."
         };
         ArrayAdapter<String> textAdapter = themedSpinnerAdapter(textModes);

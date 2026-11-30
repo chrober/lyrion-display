@@ -16,9 +16,9 @@ final class CoverTransition {
     static final int DEFAULT_DURATION_MS = 1500;
     static final int[] DURATIONS_MS = {500, 750, 1000, 1500, 2000, 2500, 3000};
 
-    static final String[] EFFECT_KEYS = {"sync", "sequential", "crossfade", "soft", "slide", "scale", "blur", "wipe"};
+    static final String[] EFFECT_KEYS = {"sync", "sequential", "crossfade", "soft", "slide", "scale", "blur", "blur-crossfade", "wipe"};
     static final String[] EFFECT_LABELS = {"Standard", "Fade out / in", "Crossfade", "Soft crossfade",
-            "Slide & fade", "Scale & fade", "Blur & fade", "Wipe"};
+            "Slide & fade", "Scale & fade", "Blur & fade", "Blur & crossfade", "Wipe"};
 
     private static String normalizeEffect(String mode, String fallback) {
         for (String allowed : EFFECT_KEYS) if (allowed.equals(mode)) return allowed;

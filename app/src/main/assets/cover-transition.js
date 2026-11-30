@@ -22,7 +22,8 @@
     var backgroundEffect=supportedEffect(mode), textEffect=supportedEffect(textMode),
         coverEffect=supportedEffect(coverMode);
     function pairedBackground() {
-        return backgroundEffect==='crossfade'||backgroundEffect==='soft'||backgroundEffect==='wipe';
+        return backgroundEffect==='crossfade'||backgroundEffect==='soft'||
+            backgroundEffect==='blur-crossfade'||backgroundEffect==='wipe';
     }
     var existing=window.__lyrionCoverTransition;
     if(existing) {
@@ -465,10 +466,15 @@
             // Shrink the old content and grow the new content from the
             // same smaller size; never zoom in from an enlarged image.
             out=next=transform('scale(0.955)');
-        } else if(effect==='blur') {
+        } else if(effect==='blur'||effect==='blur-crossfade') {
             base=filter('blur(0px)');
             out=next=filter('blur(5px)');
         }
+        // Both filtered layers animate for the entire timeline, unlike
+        // sequential Blur & fade. Keep their existing filter chain.
+        if(effect==='blur-crossfade')return incoming?
+            '0%{'+hidden+next+'}100%{'+normal+base+'}':
+            '0%{'+normal+base+'}100%{'+hidden+out+'}';
         if(!incoming&&!outgoing) {
             // Single native background: fade out, switch URL at midpoint,
             // then fade in. No additional filtered background layer.
@@ -488,7 +494,7 @@
                 node.style.removeProperty('transform');
                 node.style.removeProperty('-webkit-transform');
             }
-            if(effect==='blur'){
+            if(effect==='blur'||effect==='blur-crossfade'){
                 node.style.removeProperty('filter');
                 node.style.removeProperty('-webkit-filter');
             }

@@ -274,9 +274,15 @@ public final class SettingsSmokeTest {
                 assertTrue(duration.isShown());
                 assertTrue(coverMode.isShown());
                 assertEquals("Crossfade", coverMode.getSelectedItem());
+                assertEquals(9, coverMode.getCount());
                 assertEquals(bgMode.getCount(), coverMode.getCount());
                 assertEquals(textMode.getCount(), coverMode.getCount());
-                coverMode.setSelection(5);
+                for (int i = 0; i < coverMode.getCount(); i++) {
+                    assertEquals(coverMode.getItemAtPosition(i), bgMode.getItemAtPosition(i));
+                    assertEquals(coverMode.getItemAtPosition(i), textMode.getItemAtPosition(i));
+                }
+                assertEquals("Blur & crossfade", coverMode.getItemAtPosition(7));
+                coverMode.setSelection(7);
                 int coverSelection = coverMode.getSelectedItemPosition();
                 int bgSelection = bgMode.getSelectedItemPosition();
                 int textSelection = textMode.getSelectedItemPosition();
