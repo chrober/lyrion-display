@@ -7,22 +7,20 @@
  */
 (function () {
     'use strict';
-    var requestedMode=/*__BACKGROUND_MODE__*/'sync';
-    if (window.__lyrionCoverTransition) {
-        if(typeof window.__lyrionCoverTransition.setMode==='function')
-            window.__lyrionCoverTransition.setMode(requestedMode);
-        return window.__lyrionCoverTransition.status;
+    var mode=/*__BACKGROUND_MODE__*/'sync';
+    var textMode=/*__TRACK_TEXT_MODE__*/'crossfade';
+    var duration=/*__TRANSITION_DURATION__*/1500;
+    var existing=window.__lyrionCoverTransition;
+    if(existing) {
+        if(existing.backgroundMode===mode && existing.trackTextMode===textMode &&
+            existing.duration===duration)return existing.status;
+        // A reused document receives new preferences atomically. Remove all
+        // old timers, masks and styles before installing the new timeline.
+        if(typeof existing.stop!=='function')return existing.status;
+        existing.stop();
     }
-    var mode=requestedMode;
-    var state = window.__lyrionCoverTransition = {status: 'checking', ready: false, backgroundMode:mode};
-    state.setMode=function(next){
-        if(next!=='crossfade' && next!=='sync')return;
-        if(next===mode)return;
-        mode=next;state.backgroundMode=next;
-        // A reused WebView receives the new preference without navigation.
-        // Cancel all old mode work before taking the next native snapshot.
-        if(!stopped && app)sync(true);
-    };
+    var state = window.__lyrionCoverTransition = {status:'checking',ready:false,
+        backgroundMode:mode,trackTextMode:textMode,duration:duration};
     // Explicit user opt-out restores native rendering, including a reused
     // document. Re-enabling creates a fresh adapter with normal validation.
     state.stop=function(){
@@ -35,7 +33,7 @@
     var WAIT = 'data-lyrion-cover-wait', OVERLAY = 'data-lyrion-cover-overlay';
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
     var TEXT_FADE = 'data-lyrion-text-fade';
-    var duration = 1500, loadLimit = 8000;
+    var loadLimit = 8000;
     var BG_HOLD='data-lyrion-bg-hold', bgRule, bgTimer, bgHold=null;
 
     function report(status) {
@@ -281,8 +279,15 @@
         }
         return snapshot;
     }
+    // Track Text: title (including track number), artist, album, technical
+    // information, playlist position, elapsed and total/remaining time.
+    // Excludes progress bar/fill/buffer, both artworks, clock and player name.
+    // The verified native track-info container may include its inline rating.
+    function getTrackTextNodes(parts) {
+        return [parts.track].concat(parts.extra);
+    }
     function visualNodes(parts) {
-        var nodes=[parts.track].concat(parts.extra);
+        var nodes=getTrackTextNodes(parts);
         if(parts.progress)nodes.push(parts.progress);
         return nodes;
     }
@@ -416,7 +421,7 @@
         for(var i=0;i<nodes.length;i++){
             var node=nodes[i];
             v.fading.push(node);
-            node.setAttribute(TEXT_FADE,'');
+            node.setAttribute(TEXT_FADE,node!==parts.progress && textMode==='sequential'?'sequential':'crossfade');
         }
         for(var j=0;j<v.masked.length;j++)v.masked[j].removeAttribute(VISUAL_WAIT);
         v.masked=[];
@@ -542,8 +547,14 @@
         var transition='opacity '+duration+'ms ease-in-out';
         if(old)old.style.transition=transition;
         if(bg)bg.style.transition=transition;
-        v.text.style.transition=transition;
-        for(var i=0;i<v.extras.length;i++)v.extras[i].clone.style.transition=transition;
+        // Track Text alone may use the first half for the outgoing fade.
+        // The progress bar remains a full-duration crossfade in both modes.
+        var textTransition=textMode==='sequential'?'opacity '+(duration/2)+'ms ease-in-out':transition;
+        v.text.style.transition=textTransition;
+        for(var i=0;i<v.extras.length;i++){
+            var clone=v.extras[i].clone;
+            clone.style.transition=clone.getAttribute(VISUAL_OVERLAY)==='progress'?transition:textTransition;
+        }
         frame=requestAnimationFrame(function(){
             frame=undefined;
             if(visualOverlay!==v || stopped)return;
@@ -695,8 +706,12 @@
                 // and animation; keep the standard form for newer engines.
                 '@-webkit-keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
                 '@keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
+                '@-webkit-keyframes lyrionIncomingSequentialText{0%,50%{opacity:0;}100%{opacity:1;}}'+
+                '@keyframes lyrionIncomingSequentialText{0%,50%{opacity:0;}100%{opacity:1;}}'+
                 '['+TEXT_FADE+']{-webkit-animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;'+
-                'animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}';
+                'animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}'+
+                '['+TEXT_FADE+'="sequential"]{-webkit-animation:lyrionIncomingSequentialText '+duration+'ms ease-in-out both!important;'+
+                'animation:lyrionIncomingSequentialText '+duration+'ms ease-in-out both!important;}';
             document.head.appendChild(style);
             try{bgRule=style.sheet.cssRules[0].style;}catch(e){bgRule=null;}
             observer=new MutationObserver(function(records){if(relevant(records))sync(false);});

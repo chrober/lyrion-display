@@ -40,7 +40,7 @@ Material Skin continues to serve **its own original CSS**. The surrounding nativ
 
 ### Optional track transitions
 
-The app-side transition adapter is enabled by default on the exact verified Material Skin 6.5.0 release and known expanded Now Playing DOM. It preserves Material's native rendering and updates; incompatible versions, layouts or rendering failures fall back to the unmodified display. **Standard** switches the native background at the midpoint of a 1.5-second foreground transition; **Crossfade** also blends the old filtered background and may trigger graphics driver failures on older devices. **Animate track changes** disables the entire adapter independently of **Show background image**. See [Track transition compatibility and implementation](TRACK_TRANSITIONS.md).
+The app-side transition adapter is enabled by default on the exact verified Material Skin 6.5.0 release and known expanded Now Playing DOM. It preserves Material's native rendering and updates; incompatible versions, layouts or rendering failures fall back to the unmodified display. **Standard** switches the native background at the midpoint of the shared transition duration (1.5 seconds by default); **Crossfade** also blends the old filtered background and may trigger graphics driver failures on older devices. **Animate track changes** disables the entire adapter independently of **Show background image**. Track Text can crossfade or fade out then in, independently of the progress bar's full-duration crossfade. See [Track transition compatibility and implementation](TRACK_TRANSITIONS.md).
 
 ### Input and display behavior
 

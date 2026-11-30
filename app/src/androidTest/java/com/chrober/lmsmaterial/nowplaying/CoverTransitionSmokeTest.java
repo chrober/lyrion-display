@@ -369,6 +369,59 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
+    @Test public void sequentialTrackTextKeepsProgressCrossfadeAndSharedDuration() throws Exception {
+        assertEquals("crossfade", CoverTransition.normalizeTextMode(null));
+        assertEquals("crossfade", CoverTransition.normalizeTextMode("unknown"));
+        assertEquals("sequential", CoverTransition.normalizeTextMode("sequential"));
+        assertEquals(1500, CoverTransition.normalizeDuration(42));
+        for (int ms : CoverTransition.DURATIONS_MS) assertEquals(ms, CoverTransition.normalizeDuration(ms));
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.install();
+            f.await(READY, "true");
+            f.eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext(), "sync", "sequential", 2000));
+            f.await(READY, "true");
+            f.await("window.__lyrionCoverTransition.trackTextMode", "\"sequential\"");
+            f.await("window.__lyrionCoverTransition.duration", "2000");
+            // Install a browser-side observer before the same-cover mutation.
+            // Read all markers in the same delivery, not across test RPCs.
+            f.eval("(function(){window.textTrace=null;var obs=new MutationObserver(function(){"
+                    + "var nodes=document.querySelectorAll('[data-lyrion-text-fade]');"
+                    + "if(nodes.length!==5)return;"
+                    + "var modes=[],names=[],durations=[];"
+                    + "for(var i=0;i<nodes.length;i++){var n=nodes[i],s=getComputedStyle(n);"
+                    + "modes.push(n.getAttribute('data-lyrion-text-fade'));"
+                    + "names.push(s.animationName||s.webkitAnimationName);"
+                    + "durations.push(parseFloat(s.animationDuration||s.webkitAnimationDuration)*1000);}"
+                    + "var bar=document.getElementById('pos-slider');"
+                    + "var out=document.querySelector('[data-lyrion-visual-overlay=text]');"
+                    + "var oldBar=document.querySelector('[data-lyrion-visual-overlay=progress]');"
+                    + "window.textTrace={texts:modes.filter(function(m){return m==='sequential';}).length,"
+                    + "textNames:names.filter(function(n){return n==='lyrionIncomingSequentialText';}).length,"
+                    + "bar:bar.getAttribute('data-lyrion-text-fade'),"
+                    + "barName:getComputedStyle(bar).animationName||getComputedStyle(bar).webkitAnimationName,"
+                    + "duration:durations.every(function(d){return d===2000;}),"
+                    + "out:parseFloat(getComputedStyle(out).transitionDuration||getComputedStyle(out).webkitTransitionDuration)*1000,"
+                    + "oldBar:parseFloat(getComputedStyle(oldBar).transitionDuration||getComputedStyle(oldBar).webkitTransitionDuration)*1000,"
+                    + "artwork:!!document.querySelector('[data-lyrion-cover-overlay],[data-lyrion-bg-hold],[data-lyrion-visual-overlay=background]')};"
+                    + "obs.disconnect();});obs.observe(document.getElementById('app'),{subtree:true,attributes:true,attributeFilter:['data-lyrion-text-fade']});"
+                    + "document.querySelector('#np-track-info .np-title').textContent='Same cover next track';return true;})()");
+            f.await("!!window.textTrace", "true");
+            assertEquals("4", f.eval("window.textTrace.texts"));
+            assertEquals("4", f.eval("window.textTrace.textNames"));
+            assertEquals("\"crossfade\"", f.eval("window.textTrace.bar"));
+            assertEquals("\"lyrionIncomingText\"", f.eval("window.textTrace.barName"));
+            assertEquals("true", f.eval("window.textTrace.duration"));
+            assertEquals("1000", f.eval("window.textTrace.out"));
+            assertEquals("2000", f.eval("window.textTrace.oldBar"));
+            assertEquals("false", f.eval("window.textTrace.artwork"));
+            f.await("!document.querySelector('[data-lyrion-text-fade],[data-lyrion-visual-overlay]')", "true");
+            f.install();
+            f.await(READY, "true");
+            f.await("window.__lyrionCoverTransition.trackTextMode", "\"crossfade\"");
+            f.await("window.__lyrionCoverTransition.duration", "1500");
+        }
+    }
+
     @Test public void defaultBackgroundModeAndLegacyPreference() throws Exception {
         assertEquals("sync", CoverTransition.normalizeMode(null));
         assertEquals("sync", CoverTransition.normalizeMode("dim"));

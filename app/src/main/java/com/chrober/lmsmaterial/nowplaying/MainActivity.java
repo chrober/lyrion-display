@@ -70,6 +70,8 @@ public final class MainActivity extends Activity {
     private static final String KEY_SHOW_TRACK_NUMBER = "show_track_number";
     private static final String KEY_SHOW_BACKGROUND_IMAGE = "show_background_image";
     private static final String KEY_BACKGROUND_TRANSITION = "background_transition";
+    private static final String KEY_TRACK_TEXT_TRANSITION = "track_text_transition";
+    private static final String KEY_TRANSITION_DURATION = "transition_duration_ms";
     private static final String KEY_ANIMATE_TRACK_CHANGES = "animate_track_changes";
     private static final String KEY_SHOW_ARTIST_CONTEXT = "show_artist_context";
     private static final String KEY_THEME = "material_theme";
@@ -399,10 +401,67 @@ public final class MainActivity extends Activity {
         TextView backgroundHelp = label(backgroundModeHelp[selectedBackgroundMode], 14, SUBTEXT, false);
         add(backgroundTransitionControls, backgroundHelp, 0, 0);
         add(content, backgroundTransitionControls, 0, 18);
+        LinearLayout trackTransitionControls = new LinearLayout(this);
+        trackTransitionControls.setOrientation(LinearLayout.VERTICAL);
+        add(trackTransitionControls, label("Track text transition", 15, SUBTEXT, false), 3, 0);
+        Spinner textTransitionSpinner = new Spinner(this);
+        List<String> textModes = new ArrayList<>();
+        textModes.add("Crossfade");
+        textModes.add("Fade out / in");
+        String[] textModeKeys = {"crossfade", "sequential"};
+        String[] textModeHelp = {
+                "Smoothly blends outgoing and incoming track text.",
+                "Fades out the previous track text before fading in the new text."
+        };
+        ArrayAdapter<String> textAdapter = themedSpinnerAdapter(textModes);
+        textAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        textTransitionSpinner.setAdapter(textAdapter);
+        textTransitionSpinner.setContentDescription("Track text transition");
+        int selectedTextMode = "sequential".equals(trackTextTransitionMode()) ? 1 : 0;
+        textTransitionSpinner.setSelection(selectedTextMode);
+        add(trackTransitionControls, framedControl(textTransitionSpinner), 4, 8);
+        TextView textHelp = label(textModeHelp[selectedTextMode], 14, SUBTEXT, false);
+        add(trackTransitionControls, textHelp, 0, 10);
+        textTransitionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos < 0 || pos >= textModeKeys.length) return;
+                prefs.edit().putString(KEY_TRACK_TEXT_TRANSITION, textModeKeys[pos]).apply();
+                textHelp.setText(textModeHelp[pos]);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+
+        add(trackTransitionControls, label("Transition duration", 15, SUBTEXT, false), 3, 0);
+        Spinner durationSpinner = new Spinner(this);
+        List<String> durationLabels = new ArrayList<>();
+        int selectedDuration = 0;
+        int savedDuration = transitionDuration();
+        for (int i = 0; i < CoverTransition.DURATIONS_MS.length; i++) {
+            int ms = CoverTransition.DURATIONS_MS[i];
+            durationLabels.add((ms / 1000.0) + " s");
+            if (ms == savedDuration) selectedDuration = i;
+        }
+        ArrayAdapter<String> durationAdapter = themedSpinnerAdapter(durationLabels);
+        durationAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        durationSpinner.setAdapter(durationAdapter);
+        durationSpinner.setContentDescription("Transition duration");
+        durationSpinner.setSelection(selectedDuration);
+        add(trackTransitionControls, framedControl(durationSpinner), 4, 8);
+        add(trackTransitionControls, label("Sets the shared duration of all synchronized track transitions.",
+                14, SUBTEXT, false), 0, 0);
+        durationSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos < 0 || pos >= CoverTransition.DURATIONS_MS.length) return;
+                prefs.edit().putInt(KEY_TRANSITION_DURATION, CoverTransition.DURATIONS_MS[pos]).apply();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        add(content, trackTransitionControls, 0, 18);
         Runnable updateTransitionControls = () -> {
             boolean animate = animateCheckbox.isChecked();
             boolean background = backgroundCheckbox.isChecked();
             boolean applicable = animate && background;
+            trackTransitionControls.setVisibility(animate ? View.VISIBLE : View.GONE);
             backgroundTransitionControls.setVisibility(animate || background ? View.VISIBLE : View.GONE);
             backgroundTransitionControls.setAlpha(applicable ? 1f : .45f);
             backgroundTransitionSpinner.setEnabled(applicable);
@@ -753,6 +812,14 @@ public final class MainActivity extends Activity {
         return normalized;
     }
 
+    private String trackTextTransitionMode() {
+        return CoverTransition.normalizeTextMode(prefs.getString(KEY_TRACK_TEXT_TRANSITION, "crossfade"));
+    }
+
+    private int transitionDuration() {
+        return CoverTransition.normalizeDuration(prefs.getInt(KEY_TRANSITION_DURATION, CoverTransition.DEFAULT_DURATION_MS));
+    }
+
     private void returnToNowPlaying() {
         if (!configured()) {
             Toast.makeText(this, "Select a server and player first.", Toast.LENGTH_SHORT).show();
@@ -802,7 +869,7 @@ public final class MainActivity extends Activity {
             setContentView(displayRoot);
             if (action == NowPlayingReturnPolicy.Action.REUSE) {
                 displayLoading.setVisibility(View.GONE);
-                CoverTransition.configure(this, browser, backgroundTransitionMode(),
+                CoverTransition.configure(this, browser, backgroundTransitionMode(), trackTextTransitionMode(), transitionDuration(),
                         prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
             } else if (action == NowPlayingReturnPolicy.Action.APPLY_OPTIONS) {
                 // CSS-only changes take effect in place. Material's own
@@ -1129,7 +1196,7 @@ public final class MainActivity extends Activity {
         }
         sampleWebPalette(view, null);
         // Optional enhancement: never make startup readiness depend on artwork.
-        CoverTransition.configure(this, view, backgroundTransitionMode(),
+        CoverTransition.configure(this, view, backgroundTransitionMode(), trackTextTransitionMode(), transitionDuration(),
                 prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
     }
 
