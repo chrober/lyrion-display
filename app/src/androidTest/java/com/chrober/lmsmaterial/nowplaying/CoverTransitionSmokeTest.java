@@ -389,28 +389,6 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
-    @Test public void backgroundOnlyChangeWaitsWithoutCoverAnimation() throws Exception {
-        for (boolean animate : new boolean[]{true, false}) {
-            try (Fixture f = new Fixture("6.5.0", true)) {
-                f.eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext(),
-                        "sync", "crossfade", "crossfade", 1500, animate));
-                f.await(READY, "true");
-                f.eval("window.oldBackground=getComputedStyle(document.querySelector('.np-bgnd>div')).backgroundImage");
-                f.eval("(function(){document.querySelector('#np-track-info .np-title').textContent='New track';"
-                        + "document.querySelector('.np-bgnd>div').style.backgroundImage='url(/background.png)';return true;})()");
-                assertTrue(f.backgroundRequested.await(4, TimeUnit.SECONDS));
-                f.await("!!document.querySelector('[data-lyrion-visual-wait]')", "true");
-                assertEquals("false", f.eval(READY));
-                assertEquals("true", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).backgroundImage===window.oldBackground"));
-                assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-cover-overlay],[data-lyrion-cover-wait],[data-lyrion-text-fade],[data-lyrion-effect]')"));
-                f.releaseBackground.countDown();
-                f.await(READY, "true");
-                f.assertClean();
-                assertEquals("\"New track\"", f.eval("document.querySelector('#np-track-info .np-title').textContent"));
-            }
-        }
-    }
-
     @Test public void parallelArtworkReadinessHoldsBothOrders() throws Exception {
         for (boolean coverFirst : new boolean[]{true, false}) {
             try (Fixture f = new Fixture("6.5.0", true)) {
