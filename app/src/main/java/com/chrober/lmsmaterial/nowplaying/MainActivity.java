@@ -406,14 +406,14 @@ public final class MainActivity extends Activity {
                         : "Accent follows Material Skin's current album cover.",
                     14, SUBTEXT, false), 0, 8);
         }
+        CheckBox backgroundCheckbox = displayCheckbox("Show background image",
+                prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
+        add(content, backgroundCheckbox, 0, 6);
         CheckBox animateCheckbox = displayCheckbox("Animate track changes",
                 prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true), KEY_ANIMATE_TRACK_CHANGES);
         add(content, animateCheckbox, 0, 2);
         add(content, label("Applies smooth transitions to artwork, track information and playback progress.",
                 14, SUBTEXT, false), 0, 6);
-        CheckBox backgroundCheckbox = displayCheckbox("Show background image",
-                prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
-        add(content, backgroundCheckbox, 0, 6);
         LinearLayout coverTransitionControls = transitionSelector("Cover transition",
                 KEY_COVER_TRANSITION, coverTransitionMode(), 0, new String[] {
                 "Switches artwork halfway through the transition.",

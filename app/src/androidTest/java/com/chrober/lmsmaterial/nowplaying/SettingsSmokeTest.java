@@ -268,6 +268,10 @@ public final class SettingsSmokeTest {
                 android.widget.Spinner duration = root.findViewWithTag("settings:transition_duration");
                 assertTrue(animate.isChecked());
                 assertTrue(background.isChecked());
+                assertSame(background.getParent(), animate.getParent());
+                ViewGroup appearance = (ViewGroup) background.getParent();
+                assertTrue("Background toggle precedes animation toggle",
+                        appearance.indexOfChild(background) < appearance.indexOfChild(animate));
                 assertTrue(bgMode.isShown());
                 assertTrue(bgMode.isEnabled());
                 assertTrue(textMode.isShown());
