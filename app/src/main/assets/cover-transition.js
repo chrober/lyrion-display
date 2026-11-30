@@ -9,6 +9,7 @@
     'use strict';
     var mode=/*__BACKGROUND_MODE__*/'sync';
     var textMode=/*__TRACK_TEXT_MODE__*/'crossfade';
+    var coverMode=/*__COVER_MODE__*/'crossfade';
     var duration=/*__TRANSITION_DURATION__*/1500;
     // Chromium 39 has no inset() clip-path. Keep the requested preference
     // but fall back to a safe opacity-only effect on unsupported engines.
@@ -18,22 +19,23 @@
              CSS.supports('-webkit-clip-path','inset(0 0 0 0)'))))return 'sequential';
         return effect;
     }
-    var backgroundEffect=supportedEffect(mode), textEffect=supportedEffect(textMode);
+    var backgroundEffect=supportedEffect(mode), textEffect=supportedEffect(textMode),
+        coverEffect=supportedEffect(coverMode);
     function pairedBackground() {
         return backgroundEffect==='crossfade'||backgroundEffect==='soft'||backgroundEffect==='wipe';
     }
     var existing=window.__lyrionCoverTransition;
     if(existing) {
         if(existing.backgroundMode===mode && existing.trackTextMode===textMode &&
-            existing.duration===duration)return existing.status;
+            existing.coverMode===coverMode && existing.duration===duration)return existing.status;
         // A reused document receives new preferences atomically. Remove all
         // old timers, masks and styles before installing the new timeline.
         if(typeof existing.stop!=='function')return existing.status;
         existing.stop();
     }
     var state = window.__lyrionCoverTransition = {status:'checking',ready:false,
-        backgroundMode:mode,trackTextMode:textMode,duration:duration,
-        effectiveBackgroundMode:backgroundEffect,effectiveTrackTextMode:textEffect};
+        backgroundMode:mode,trackTextMode:textMode,coverMode:coverMode,duration:duration,
+        effectiveBackgroundMode:backgroundEffect,effectiveTrackTextMode:textEffect,effectiveCoverMode:coverEffect};
     // Explicit user opt-out restores native rendering, including a reused
     // document. Re-enabling creates a fresh adapter with normal validation.
     state.stop=function(){
@@ -591,7 +593,9 @@
         // Material's intentionally dimmed placeholders/overlays keep their
         // native behavior; also decline unusual/invisible layouts.
         return g.width>0 && g.height>0 && !img.classList.contains('np-trans') &&
-            !img.classList.contains('np-cover-dim') && getComputedStyle(img).opacity === '1' &&
+            !img.classList.contains('np-cover-dim') &&
+            (getComputedStyle(img).opacity === '1' || (visualOverlay &&
+                visualOverlay.effects.indexOf(img)>=0 && img.hasAttribute(EFFECT))) &&
             !img.parentNode.querySelector('.np-emblem, .np-skip');
     }
     function snapshot(img, url) {
@@ -652,7 +656,7 @@
         // URL or opacity is changed when the cover stays the same.
         var bg=v.artworkHeld?v.bg:null;
         var transition='opacity '+duration+'ms ease-in-out';
-        if(old)old.style.transition=transition;
+        if(old)old.style.transition=coverEffect==='crossfade'?transition:'none';
         if(bg && backgroundEffect==='crossfade')bg.style.transition=transition;
         // Track Text alone may use the first half for the outgoing fade.
         // The progress bar remains a full-duration crossfade in both modes.
@@ -666,7 +670,8 @@
             frame=undefined;
             if(visualOverlay!==v || stopped)return;
             try {
-                if(waitingImage)waitingImage.removeAttribute(WAIT);
+                var incomingCover=waitingImage;
+                if(incomingCover)incomingCover.removeAttribute(WAIT);
                 waitingImage=null;
                 var parts=visualParts();
                 if(!parts){disable('unsupported-dom');return;}
@@ -682,8 +687,17 @@
                         beginBackgroundSwitch(parts);
                     }
                 }
+                if(old && coverEffect!=='crossfade'){
+                    if(!incomingCover || incomingCover!==getImage()){
+                        disable('changed-layout');return;
+                    }
+                    // Use the existing bounded outgoing snapshot and live
+                    // incoming image. Shared CSS keyframes, no extra canvas.
+                    queueEffect(v,old,coverEffect,'outgoing');
+                    queueEffect(v,incomingCover,coverEffect,'incoming');
+                }
                 startEffects(v);
-                if(old)old.style.opacity='0';
+                if(old && coverEffect==='crossfade')old.style.opacity='0';
                 clearTimeout(fadeTimer);
                 fadeTimer=setTimeout(function(){if(visualOverlay===v)removeOverlay();},duration+100);
             } catch(e) { disable('render-fallback'); }
@@ -755,7 +769,9 @@
                 if (previous && previous.url===url && !waitingImage) {
                     // Do not freeze an animated transform/clip as the next
                     // native snapshot. On a rapid skip, restore layout first.
-                    if(advancedText() && visualOverlay && visualOverlay.fading.length){
+                    if(visualOverlay && visualOverlay.fading.length &&
+                        (advancedText() || (visualOverlay.artworkHeld &&
+                            (coverEffect!=='crossfade' || (backgroundEffect!=='sync' && backgroundEffect!=='crossfade'))))){
                         var currentParts=visualParts();
                         if(!currentParts){disable('unsupported-dom');return;}
                         if(!changedTrack(previous.visual.identity,trackIdentity(currentParts)))return;
@@ -770,6 +786,12 @@
                 return;
             }
             cancelPending(); removeOverlay();
+            // The live cover may have been scaled/faded by our own effect;
+            // validate its native geometry and opacity only after cleanup.
+            if(!normal(next)){
+                previous=null;image=null;parent=p;source=null;state.ready=false;
+                return;
+            }
             if (force || (previous && !sameGeometry(previous.geometry,geometry(next)))) previous=null;
             state.ready=false;
             image=next; parent=p; source=url;

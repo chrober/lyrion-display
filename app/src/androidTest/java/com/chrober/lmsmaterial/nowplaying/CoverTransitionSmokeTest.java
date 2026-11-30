@@ -375,6 +375,7 @@ public final class CoverTransitionSmokeTest {
         assertEquals("sequential", CoverTransition.normalizeTextMode("sequential"));
         for (String mode : CoverTransition.EFFECT_KEYS) {
             assertEquals(mode, CoverTransition.normalizeTextMode(mode));
+            assertEquals(mode, CoverTransition.normalizeCoverMode(mode));
             assertEquals(mode, CoverTransition.normalizeMode(mode));
         }
         assertEquals(1500, CoverTransition.normalizeDuration(42));
@@ -477,6 +478,50 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
+    @Test public void coverScaleUsesSharedTimelineAndSurvivesPlaybackUpdates() throws Exception {
+        assertEquals("crossfade", CoverTransition.normalizeCoverMode(null));
+        assertEquals("crossfade", CoverTransition.normalizeCoverMode("unknown"));
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext(),
+                    "sync", "crossfade", "scale", 2000));
+            f.await(READY, "true");
+            f.await("window.__lyrionCoverTransition.coverMode", "\"scale\"");
+            f.replaceCover();
+            f.await(MASKED, "true");
+            f.eval("(function(){window.coverTrace=null;var obs=new MutationObserver(function(){"
+                    + "var c=document.querySelector('img.np-cover'),o=document.querySelector('canvas[data-lyrion-cover-overlay]'),"
+                    + "b=document.getElementById('pos-slider');"
+                    + "if(!o||!c.hasAttribute('data-lyrion-effect')||!o.hasAttribute('data-lyrion-effect'))return;"
+                    + "var css=getComputedStyle(c),rules='',styles=document.querySelectorAll('style');"
+                    + "for(var i=0;i<styles.length;i++)if(styles[i].textContent.indexOf('lyrionEffect')>=0)rules+=styles[i].textContent;"
+                    + "window.coverTrace={duration:parseFloat(css.animationDuration||css.webkitAnimationDuration)*1000,"
+                    + "bar:b.getAttribute('data-lyrion-text-fade'),shrink:rules.indexOf('scale(0.955)')>=0,"
+                    + "normal:rules.indexOf('scale(1)')>=0};"
+                    + "document.querySelector('.np-pos').textContent='0:05';"
+                    + "setTimeout(function(){window.coverTrace.live=c.hasAttribute('data-lyrion-effect')&&"
+                    + "o.parentNode!==null&&window.__lyrionCoverTransition.ready;},100);"
+                    + "obs.disconnect();});obs.observe(document.getElementById('app'),"
+                    + "{subtree:true,attributes:true,attributeFilter:['data-lyrion-effect']});return true;})()");
+            f.release.countDown();
+            f.await("!!window.coverTrace&&window.coverTrace.live===true", "true");
+            assertEquals("2000", f.eval("window.coverTrace.duration"));
+            assertEquals("\"crossfade\"", f.eval("window.coverTrace.bar"));
+            assertEquals("true", f.eval("window.coverTrace.shrink&&window.coverTrace.normal"));
+            f.await(OVERLAY, "false");
+            assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-effect],[data-lyrion-cover-wait]')"));
+            // Changing the mode on a reused document reinstalls the adapter;
+            // metadata-only changes must not install cover effects.
+            f.eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext(),
+                    "sync", "crossfade", "sync", 1500));
+            f.await(READY, "true");
+            f.await("window.__lyrionCoverTransition.coverMode", "\"sync\"");
+            f.eval("document.querySelector('#np-track-info .np-title').textContent='Same cover next track'");
+            f.await("!!document.querySelector('#np-track-info[data-lyrion-text-fade]')", "true");
+            assertEquals("false", f.eval(OVERLAY));
+            assertEquals("false", f.eval("document.querySelector('img.np-cover').hasAttribute('data-lyrion-effect')"));
+        }
+    }
+
     @Test public void defaultBackgroundModeAndLegacyPreference() throws Exception {
         assertEquals("sync", CoverTransition.normalizeMode(null));
         assertEquals("sync", CoverTransition.normalizeMode("dim"));
@@ -488,6 +533,7 @@ public final class CoverTransitionSmokeTest {
             f.eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext()));
             f.await(READY, "true");
             f.await("window.__lyrionCoverTransition.backgroundMode", "\"sync\"");
+            f.await("window.__lyrionCoverTransition.coverMode", "\"crossfade\"");
             f.install("crossfade");
             f.await("window.__lyrionCoverTransition.backgroundMode", "\"crossfade\"");
             f.install("dim");

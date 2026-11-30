@@ -72,6 +72,7 @@ public final class MainActivity extends Activity {
     private static final String KEY_SHOW_PLAYER_NAME = "show_player_name";
     private static final String KEY_SHOW_TRACK_NUMBER = "show_track_number";
     private static final String KEY_SHOW_BACKGROUND_IMAGE = "show_background_image";
+    private static final String KEY_COVER_TRANSITION = "cover_transition";
     private static final String KEY_BACKGROUND_TRANSITION = "background_transition";
     private static final String KEY_TRACK_TEXT_TRANSITION = "track_text_transition";
     private static final String KEY_TRANSITION_DURATION = "transition_duration_ms";
@@ -413,6 +414,45 @@ public final class MainActivity extends Activity {
         CheckBox backgroundCheckbox = displayCheckbox("Show background image",
                 prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
         add(content, backgroundCheckbox, 0, 6);
+        LinearLayout coverTransitionControls = new LinearLayout(this);
+        coverTransitionControls.setOrientation(LinearLayout.VERTICAL);
+        add(coverTransitionControls, label("Cover transition", 15, SUBTEXT, false), 3, 0);
+        Spinner coverTransitionSpinner = new Spinner(this);
+        coverTransitionSpinner.setTag("settings:cover_transition");
+        List<String> coverModes = new ArrayList<>();
+        for (String effect : CoverTransition.EFFECT_LABELS) coverModes.add(effect);
+        String[] coverModeKeys = CoverTransition.EFFECT_KEYS;
+        String[] coverModeHelp = {
+                "Switches artwork halfway through the transition.",
+                "Fades out the old cover before fading in the new cover.",
+                "Smoothly blends outgoing and incoming cover artwork.",
+                "Blends covers with less overlap.",
+                "Slides and fades the old cover up, then slides and fades the new cover in.",
+                "Shrinks and fades the old cover, then grows and fades in the new one.",
+                "Blurs the old cover and sharpens the new cover while fading. May be GPU-intensive on older devices.",
+                "Reveals the new cover from left to right. Falls back to Fade out / in on older WebViews."
+        };
+        ArrayAdapter<String> coverAdapter = themedSpinnerAdapter(coverModes);
+        coverAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        coverTransitionSpinner.setAdapter(coverAdapter);
+        coverTransitionSpinner.setContentDescription("Cover transition");
+        int selectedCoverMode = 0;
+        String savedCoverMode = coverTransitionMode();
+        for (int i = 0; i < coverModeKeys.length; i++)
+            if (coverModeKeys[i].equals(savedCoverMode)) selectedCoverMode = i;
+        coverTransitionSpinner.setSelection(selectedCoverMode);
+        add(coverTransitionControls, framedControl(coverTransitionSpinner), 4, 8);
+        TextView coverHelp = label(coverModeHelp[selectedCoverMode], 14, SUBTEXT, false);
+        add(coverTransitionControls, coverHelp, 0, 0);
+        add(content, coverTransitionControls, 0, 18);
+        coverTransitionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos < 0 || pos >= coverModeKeys.length) return;
+                prefs.edit().putString(KEY_COVER_TRANSITION, coverModeKeys[pos]).apply();
+                coverHelp.setText(coverModeHelp[pos]);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
         LinearLayout backgroundTransitionControls = new LinearLayout(this);
         backgroundTransitionControls.setOrientation(LinearLayout.VERTICAL);
         add(backgroundTransitionControls, label("Background transition", 15, SUBTEXT, false), 3, 0);
@@ -514,6 +554,7 @@ public final class MainActivity extends Activity {
             boolean animate = animateCheckbox.isChecked();
             boolean background = backgroundCheckbox.isChecked();
             boolean applicable = animate && background;
+            coverTransitionControls.setVisibility(animate ? View.VISIBLE : View.GONE);
             trackTransitionControls.setVisibility(animate ? View.VISIBLE : View.GONE);
             backgroundTransitionControls.setVisibility(applicable ? View.VISIBLE : View.GONE);
         };
@@ -946,6 +987,10 @@ public final class MainActivity extends Activity {
         return normalized;
     }
 
+    private String coverTransitionMode() {
+        return CoverTransition.normalizeCoverMode(prefs.getString(KEY_COVER_TRANSITION, "crossfade"));
+    }
+
     private String trackTextTransitionMode() {
         return CoverTransition.normalizeTextMode(prefs.getString(KEY_TRACK_TEXT_TRANSITION, "crossfade"));
     }
@@ -1005,7 +1050,7 @@ public final class MainActivity extends Activity {
             setContentView(displayRoot);
             if (action == NowPlayingReturnPolicy.Action.REUSE) {
                 displayLoading.setVisibility(View.GONE);
-                CoverTransition.configure(this, browser, backgroundTransitionMode(), trackTextTransitionMode(), transitionDuration(),
+                CoverTransition.configure(this, browser, backgroundTransitionMode(), trackTextTransitionMode(), coverTransitionMode(), transitionDuration(),
                         prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
             } else if (action == NowPlayingReturnPolicy.Action.APPLY_OPTIONS) {
                 // CSS-only changes take effect in place. Material's own
@@ -1333,7 +1378,7 @@ public final class MainActivity extends Activity {
         sampleWebPalette(view, null);
         scheduleDisplayDiagnostics(2500);
         // Optional enhancement: never make startup readiness depend on artwork.
-        CoverTransition.configure(this, view, backgroundTransitionMode(), trackTextTransitionMode(), transitionDuration(),
+        CoverTransition.configure(this, view, backgroundTransitionMode(), trackTextTransitionMode(), coverTransitionMode(), transitionDuration(),
                 prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
     }
 

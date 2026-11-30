@@ -29,6 +29,10 @@ final class CoverTransition {
         return normalizeEffect(mode, "crossfade");
     }
 
+    static String normalizeCoverMode(String mode) {
+        return normalizeEffect(mode, "crossfade");
+    }
+
     static int normalizeDuration(int duration) {
         for (int allowed : DURATIONS_MS) if (duration == allowed) return duration;
         return DEFAULT_DURATION_MS;
@@ -48,6 +52,10 @@ final class CoverTransition {
     }
 
     static String javascript(Context context, String mode, String textMode, int duration) throws IOException {
+        return javascript(context, mode, textMode, "crossfade", duration);
+    }
+
+    static String javascript(Context context, String mode, String textMode, String coverMode, int duration) throws IOException {
         try (InputStream input = context.getAssets().open("cover-transition.js");
                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[4096];
@@ -57,6 +65,7 @@ final class CoverTransition {
             return new String(output.toByteArray(), StandardCharsets.UTF_8)
                     .replace("/*__BACKGROUND_MODE__*/'sync'", "'" + normalizeMode(mode) + "'")
                     .replace("/*__TRACK_TEXT_MODE__*/'crossfade'", "'" + normalizeTextMode(textMode) + "'")
+                    .replace("/*__COVER_MODE__*/'crossfade'", "'" + normalizeCoverMode(coverMode) + "'")
                     .replace("/*__TRANSITION_DURATION__*/1500", Integer.toString(normalizeDuration(duration)));
         }
     }
@@ -67,9 +76,9 @@ final class CoverTransition {
                 + "return 'disabled';})()";
     }
 
-    static void configure(Context context, WebView view, String mode, String textMode, int duration, boolean enabled) {
+    static void configure(Context context, WebView view, String mode, String textMode, String coverMode, int duration, boolean enabled) {
         try {
-            view.evaluateJavascript(enabled ? javascript(context, mode, textMode, duration) : disableJavascript(), raw -> {
+            view.evaluateJavascript(enabled ? javascript(context, mode, textMode, coverMode, duration) : disableJavascript(), raw -> {
                 // Do not log arbitrary WebView content, URLs or player information.
                 if (raw != null && raw.matches("\\\"(active|checking|disabled|unsupported-mode|unsupported-version|unsupported-webview|unsupported-dom|render-fallback|snapshot-unavailable|decode-fallback|load-timeout|changed-layout|page-hidden)\\\""))
                     Log.i("LyrionCoverTransition", "state=" + raw);

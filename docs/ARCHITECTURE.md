@@ -116,3 +116,5 @@ The native Settings page remembers its scroll offset within the current Activity
 ## Passive display diagnostics
 
 Lyrion Display leaves the display resolution and refresh rate entirely under system control. The experimental RC resolution selector and mode requests were removed after physical testing showed UI cropping and persistent crashes; its obsolete saved preference is removed on upgrade. The display listener and delayed passive diagnostics report the actual OS-reported mode, refresh rate, native WebView dimensions, CSS viewport, device pixel ratio and adapter foreground snapshot size (0x0 when not available) under LyrionDisplayMode. The diagnostics never request a display mode or change display settings.
+
+Cover transition, Background transition and Track text transition independently select from the same eight effects on the shared timeline. Foreground cover and Track Text default to Crossfade; background defaults to Standard. The playback progress bar always uses its original full-duration crossfade. Same-cover changes animate no artwork. Foreground Standard still uses a bounded snapshot to hold the outgoing cover until the midpoint.
