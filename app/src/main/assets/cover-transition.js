@@ -39,8 +39,8 @@
     var state = window.__lyrionCoverTransition = {status:'checking',ready:false,
         backgroundMode:mode,trackTextMode:textMode,coverMode:coverMode,duration:duration,animate:animate,
         effectiveBackgroundMode:backgroundEffect,effectiveTrackTextMode:textEffect,effectiveCoverMode:coverEffect};
-    // Explicit user opt-out restores native rendering, including a reused
-    // document. Re-enabling creates a fresh adapter with normal validation.
+    // Explicit teardown restores native rendering, including a reused
+    // document. Changed settings create a fresh validated adapter.
     state.stop=function(){
         disable('disabled');
         if(window.__lyrionCoverTransition===state)delete window.__lyrionCoverTransition;
@@ -736,29 +736,37 @@
         beginVisualFade(visualOverlay,null);
     }
     // A single load/decode contract for the live foreground and any
-    // distinct CSS background resource. A detached Image has no DOM/GPU
-    // layer. Identical absolute URLs share the live foreground readiness.
+    // CSS background resource. A detached Image has no DOM/GPU layer.
+    // Even when the URL equals the cover, explicitly decode the CSS
+    // resource; the browser can coalesce/cache identical network requests.
     function awaitImage(img, url, token, ready) {
         var decoding=false, done=false;
         function current(){return !stopped && token===serial && !done;}
         function cleanup(){
+            if(done)return;
             done=true;
             img.removeEventListener('load',loaded);
             img.removeEventListener('error',failed);
+            img=null;
+            ready=null;
         }
         function failed(){
             if(!current())return;
             // Material may replace a failed native cover with DEFAULT_COVER.
             // Let sync observe that replacement before failing closed.
-            if(getImage()!==image || image.getAttribute('src')!==source){
-                sync();return;
-            }
-            disable('decode-fallback');
+            try{
+                if(getImage()!==image || image.getAttribute('src')!==source ||
+                    requiredBackground(visualParts())!==sourceBackground){
+                    sync();return;
+                }
+                disable('decode-fallback');
+            }catch(e){disable('render-fallback');}
         }
         function complete(){
             if(!current())return;
+            var callback=ready;
             cleanup();
-            ready();
+            callback();
         }
         function loaded(){
             if(!current() || decoding || !img.complete)return;
@@ -778,8 +786,8 @@
     }
     function awaitArtwork(img,url,bgUrl){
         var token=serial;
-        var distinct=bgUrl && bgUrl!==absoluteUrl(url);
-        var remaining=distinct?2:1;
+        var needsBackground=bgUrl && (!previous || previous.visual.bgUrl!==bgUrl);
+        var remaining=needsBackground?2:1;
         pending={token:token};
         function ready(){
             if(stopped || token!==serial)return;
@@ -789,7 +797,7 @@
             if(token===serial && !stopped)disable('load-timeout');
         },loadLimit);
         awaitImage(img,null,token,ready);
-        if(distinct && token===serial && !stopped)
+        if(needsBackground && token===serial && !stopped)
             awaitImage(new Image(),bgUrl,token,ready);
     }
     function sync(force) {
