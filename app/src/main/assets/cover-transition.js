@@ -645,7 +645,7 @@
         c.style.backgroundColor=css.backgroundColor;
         var visual=captureVisual();
         if (!visual) return null;
-        return {canvas:c,url:url,geometry:g,parent:img.parentNode,visual:visual};
+        return {canvas:c,url:url,image:img,geometry:g,parent:img.parentNode,visual:visual};
     }
     function showPrevious(img) {
         if (!previous || previous.parent !== img.parentNode ||
@@ -670,7 +670,7 @@
             cancelPending();
             previous=next;
             state.ready=true;
-            if (!visualOverlay) {backgroundProbe=null;return;}
+            if (!overlay) {backgroundProbe=null;return;}
             if(!animate){removeOverlay();return;}
             beginVisualFade(visualOverlay,overlay);
         } catch(e) { disable('render-fallback'); }
@@ -790,7 +790,8 @@
     function awaitArtwork(img,url,bgUrl){
         var token=serial;
         var needsBackground=bgUrl && (!previous || previous.visual.bgUrl!==bgUrl);
-        var remaining=needsBackground?2:1;
+        var needsCover=!previous || previous.url!==url || previous.image!==img;
+        var remaining=(needsCover?1:0)+(needsBackground?1:0);
         pending={token:token};
         function ready(){
             if(stopped || token!==serial)return;
@@ -799,7 +800,8 @@
         loadTimer=setTimeout(function(){
             if(token===serial && !stopped)disable('load-timeout');
         },loadLimit);
-        awaitImage(img,null,token,ready);
+        if(!remaining){finish(img,url,token);return;}
+        if(needsCover)awaitImage(img,null,token,ready);
         if(needsBackground && token===serial && !stopped){
             backgroundProbe=new Image();
             awaitImage(backgroundProbe,bgUrl,token,ready);
@@ -829,7 +831,7 @@
                     parts.bg.style.backgroundImage!==bgHold.target ||
                     !parts.bg.classList.contains('np-bgnd-cover')))
                     clearBackgroundHold();
-                if(pending || waitingImage || (frame!==undefined && !visualOverlay.fading.length))maskText(visualOverlay,parts);
+                if(waitingImage || (frame!==undefined && !visualOverlay.fading.length))maskText(visualOverlay,parts);
                 else if(visualOverlay.fading.length) {
                     // Unexpected replacement of a live incoming element
                     // during the fade: clean up rather than leave stale text.
@@ -840,13 +842,13 @@
                     }
                 }
             }
-            if (!force && next===image && url===source && bgUrl===sourceBackground) {
-                
+            if (!force && next===image && url===source && (!pending || bgUrl===sourceBackground)) {
+                if(!pending)sourceBackground=bgUrl;
                 // A new track may reuse exactly the same cover URL.
                 // Keep the images native and fade only track information
                 // and progress. Ordinary time/buffer updates just refresh
                 // the detached snapshot, including during a live fade.
-                if (previous && previous.url===url && !waitingImage && !pending) {
+                if (previous && previous.url===url && !waitingImage) {
                     // Do not freeze an animated transform/clip as the next
                     // native snapshot. On a rapid skip, restore layout first.
                     if(visualOverlay && visualOverlay.fading.length &&
@@ -876,9 +878,6 @@
             state.ready=false;
             image=next; parent=p; source=url; sourceBackground=bgUrl;
             if (previous && previous.url!==url) showPrevious(next);
-            else if(previous && previous.visual.bgUrl!==bgUrl && !holdVisual(next,true)) {
-                disable('changed-layout');return;
-            }
             if(stopped)return;
             awaitArtwork(next,url,bgUrl);
         } catch(e) { disable('render-fallback'); }
