@@ -28,7 +28,7 @@ The settings surface offers Material Skin's native options:
 
 - Themes: **Automatic, Light, Dark, Black, Lyrion**, plus custom themes returned by the server.
 - Color usage: **For all players**, **From current cover (all players)**, and **Per player**.
-- The original built-in accent-color choices, server-supplied custom colors, and **Color toolbars**.
+- The original built-in accent-color choices and server-supplied custom colors.
 
 Custom themes and colors are requested via the same read-only JSON-RPC command used by Material Skin's settings, `["", ["material-skin", "themes", "platform:android"]]`. When first configured, the app can also read Material Skin's optional server-side UI defaults (`plugin.material-skin:defaults`).
 
@@ -37,6 +37,10 @@ The selected theme and color are passed to the Material Skin page with its exist
 Material Skin continues to serve **its own original CSS**. The surrounding native settings use the corresponding built-in theme palette and, when available, sampled CSS colors from the running WebView. Sampling helps match dynamic cover-derived colors and custom themes, but is not a guarantee that every native Android control looks pixel-for-pixel identical to the web page.
 
 **Automatic** follows the device's light/dark preference where Android reports one. Older Fire OS devices may not expose such a preference. The setting is local to this app; it does not overwrite Material Skin preferences in other browsers.
+
+### Optional track transitions
+
+The app-side transition adapter is enabled by default on the exact verified Material Skin 6.5.0 release and known expanded Now Playing DOM. It preserves Material's native rendering and updates; incompatible versions, layouts or rendering failures fall back to the unmodified display. **Standard** switches the native background at the midpoint of a 1.5-second foreground transition; **Crossfade** also blends the old filtered background and may trigger graphics driver failures on older devices. **Animate track changes** disables the entire adapter independently of **Show background image**. See [Track transition compatibility and implementation](TRACK_TRANSITIONS.md).
 
 ### Input and display behavior
 

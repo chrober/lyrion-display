@@ -1,0 +1,717 @@
+/* Optional, fail-closed Material Skin 6.5.0 /np-only cover transition.
+ * No Vue hooks, server preference changes or persistent client preferences.
+ * Keep a detached snapshot of the last fully loaded foreground cover and its
+ * matching track text/background. On the same Vue DOM update, hold the old
+ * visual state until the new cover decodes; fade old text out and live new
+ * text in together with both covers. Native rendering is unchanged between transitions. ES5-compatible.
+ */
+(function () {
+    'use strict';
+    var requestedMode=/*__BACKGROUND_MODE__*/'sync';
+    if (window.__lyrionCoverTransition) {
+        if(typeof window.__lyrionCoverTransition.setMode==='function')
+            window.__lyrionCoverTransition.setMode(requestedMode);
+        return window.__lyrionCoverTransition.status;
+    }
+    var mode=requestedMode;
+    var state = window.__lyrionCoverTransition = {status: 'checking', ready: false, backgroundMode:mode};
+    state.setMode=function(next){
+        if(next!=='crossfade' && next!=='sync')return;
+        if(next===mode)return;
+        mode=next;state.backgroundMode=next;
+        // A reused WebView receives the new preference without navigation.
+        // Cancel all old mode work before taking the next native snapshot.
+        if(!stopped && app)sync(true);
+    };
+    // Explicit user opt-out restores native rendering, including a reused
+    // document. Re-enabling creates a fresh adapter with normal validation.
+    state.stop=function(){
+        disable('disabled');
+        if(window.__lyrionCoverTransition===state)delete window.__lyrionCoverTransition;
+    };
+    var observer, retryTimer, loadTimer, fadeTimer, frame, style, waitingImage, listeningImage;
+    var app, parent, image, source, previous, overlay, visualOverlay;
+    var serial = 0, stopped = false;
+    var WAIT = 'data-lyrion-cover-wait', OVERLAY = 'data-lyrion-cover-overlay';
+    var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
+    var TEXT_FADE = 'data-lyrion-text-fade';
+    var duration = 1500, loadLimit = 8000;
+    var BG_HOLD='data-lyrion-bg-hold', bgRule, bgTimer, bgHold=null;
+
+    function report(status) {
+        state.status = status;
+        if (window.console && console.info) console.info('LyrionCoverTransition: ' + status);
+    }
+    function compatibleVersion() {
+        // Exact release allowlist; DEV/GIT builds and future releases are
+        // deliberately native-only until their DOM contract is reviewed.
+        return typeof LMS_MATERIAL_REVISION !== 'undefined' && LMS_MATERIAL_REVISION === '6.5.0';
+    }
+    function npOnly() {
+        return /(?:^|[?&])css=msk--np-only(?:&|$)/.test(location.search) &&
+            /(?:^|[?&])js=msk--np-only(?:&|$)/.test(location.search);
+    }
+    function cancelPending() {
+        ++serial;
+        clearTimeout(loadTimer);
+        if (listeningImage) listeningImage.removeEventListener('load', onLoad);
+        listeningImage = null;
+    }
+    function removeOverlay() {
+        clearTimeout(fadeTimer);
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        frame = undefined;
+        if (waitingImage) waitingImage.removeAttribute(WAIT);
+        waitingImage = null;
+        if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        overlay = null;
+        clearBackgroundHold();
+        clearVisualOverlay();
+    }
+    function disable(reason) {
+        if (stopped) return;
+        stopped = true;
+        clearTimeout(retryTimer);
+        if (observer) observer.disconnect();
+        window.removeEventListener('resize', onResize);
+        window.removeEventListener('pagehide', onPageHide);
+        cancelPending();
+        removeOverlay();
+        if (style && style.parentNode) style.parentNode.removeChild(style);
+        previous = null;
+        state.ready = false;
+        report(reason);
+    }
+    function onPageHide() { disable('page-hidden'); }
+    function getImage() {
+        if (!compatibleVersion() || !npOnly() || !app || !document.documentElement.contains(app)) return null;
+        var pages = app.querySelectorAll('#np-page');
+        if (pages.length !== 1) return null;
+        var covers = pages[0].querySelectorAll('.np-cover');
+        if (covers.length !== 1) return null;
+        var img = covers[0], p = img.parentNode;
+        if (img.tagName !== 'IMG' || !p || img.hasAttribute('srcset') || !img.getAttribute('src')) return null;
+        if (!(p.classList.contains('np-image') || p.classList.contains('np-image-landscape'))) return null;
+        if (p.querySelectorAll('img.np-cover').length !== 1 ||
+            getComputedStyle(p).position !== 'relative' ||
+            getComputedStyle(img).objectFit !== 'contain') return null;
+        if (!visualParts()) return null;
+        return img;
+    }
+
+    // Only the known 6.5.0 expanded-page contract is supported. No Vue state
+    // or native text/URLs are rewritten, and a background-off element remains
+    // a valid part of the contract.
+    function visualParts() {
+        var page=app.querySelector('#np-page');
+        if (!page) return null;
+        var tracks=page.querySelectorAll('#np-track-info');
+        var backgrounds=app.querySelectorAll('.np-bgnd');
+        if (tracks.length!==1 || backgrounds.length!==1) return null;
+        var track=tracks[0], wrapper=track.parentNode, bgParent=backgrounds[0];
+        if (!wrapper || !(wrapper.classList.contains('np-landscape-track-info') ||
+            wrapper.classList.contains('np-portrait-track-info'))) return null;
+        if (track.tagName!=='DIV' || track.querySelector('img,video,canvas,iframe,object')) return null;
+        var nativeBg=bgParent.firstElementChild;
+        if (!nativeBg || nativeBg.tagName!=='DIV' ||
+            !(nativeBg.classList.contains('np-bgnd-cover') ||
+              nativeBg.classList.contains('np-bgnd-cover-none'))) return null;
+        // The real background is the first child; our temporary layer is
+        // explicitly marked and never considered part of the native contract.
+        for (var n=nativeBg.nextElementSibling;n;n=n.nextElementSibling)
+            if (!n.hasAttribute(VISUAL_OVERLAY)) return null;
+        var controls=page.querySelectorAll('.np-controls,.np-controls-wide');
+        if(controls.length!==1)return null;
+        var extra=[];
+        var selectors=['.np-tech','.np-pos','.np-duration'];
+        for(var i=0;i<selectors.length;i++){
+            var nodes=controls[0].querySelectorAll(selectors[i]), nativeNodes=[];
+            for(var j=0;j<nodes.length;j++)
+                if(!nodes[j].hasAttribute(VISUAL_OVERLAY))nativeNodes.push(nodes[j]);
+            if(nativeNodes.length>1)return null;
+            if(nativeNodes.length) {
+                var node=nativeNodes[0];
+                if(node.tagName!==(i===0?'DIV':'P') ||
+                    node.querySelector('img,video,canvas,iframe,button,input'))return null;
+                extra.push(node);
+            }
+        }
+        // Optional Material 6.5.0 progress component: a native DIV with
+        // exactly two native fill elements (value and buffer).
+        var bars=controls[0].querySelectorAll('#pos-slider');
+        if(bars.length>1)return null;
+        var progress=bars.length?bars[0]:null;
+        if(progress && (progress.tagName!=='DIV' ||
+            !progress.classList.contains('pbar') || !progress.classList.contains('np-slider') ||
+            progress.children.length!==2 ||
+            progress.children[0].tagName!=='DIV' || !progress.children[0].classList.contains('value') ||
+            progress.children[1].tagName!=='DIV' || !progress.children[1].classList.contains('buffer') ||
+            progress.children[0].children.length || progress.children[1].children.length))return null;
+        return {track:track, wrapper:wrapper, bg:nativeBg, bgParent:bgParent,
+            controls:controls[0],extra:extra,progress:progress};
+    }
+    function stripIds(node) {
+        node.removeAttribute('id');
+        var ids=node.querySelectorAll('[id]');
+        for (var i=0;i<ids.length;i++) ids[i].removeAttribute('id');
+    }
+    function markClone(node,kind) {
+        node.removeAttribute(VISUAL_WAIT);
+        node.removeAttribute(TEXT_FADE);
+        node.setAttribute(VISUAL_OVERLAY,kind);
+        node.setAttribute('aria-hidden','true');
+        node.style.pointerEvents='none';
+        node.style.transition='none';
+        node.style.opacity='1';
+        return node;
+    }
+    function copyComputed(node,css,properties) {
+        for(var i=0;i<properties.length;i++){
+            var k=properties[i], v=css.getPropertyValue(k);
+            if(v)node.style.setProperty(k,v,'important');
+        }
+    }
+    // Computed line-height is an absolute length in Chromium even if the
+    // original inherited value was a unitless multiplier. Freezing only the
+    // paragraph would change inheritance for nested, differently sized text
+    // (Material's <obj class="ext-details"> and <obj class="link-item">).
+    // Freeze the complete inline typography before moving the clone.
+    var textMetrics=['font-family','font-size','font-weight','font-style',
+        'font-stretch','font-variant','font-kerning','font-feature-settings',
+        'font-variant-ligatures','font-variant-numeric','line-height',
+        'letter-spacing','word-spacing','text-align','text-indent',
+        'text-transform','white-space','overflow-wrap','word-wrap','word-break',
+        'direction','unicode-bidi','vertical-align','tab-size',
+        '-webkit-text-size-adjust','text-size-adjust'];
+    function freezeInlineTypography(original,clone) {
+        var originals=original.querySelectorAll('*'), copies=clone.querySelectorAll('*');
+        for(var i=0;i<originals.length;i++){
+            var css=getComputedStyle(originals[i]);
+            copyComputed(copies[i],css,textMetrics);
+            copyComputed(copies[i],css,['display','color','opacity',
+                'text-decoration-line','text-decoration-style','text-decoration-color']);
+        }
+    }
+    function freezeTextLayout(original, clone, bounds) {
+        // A fixed-position clone is no longer the native flex item. Its
+        // paragraph margins can collapse/reflow differently. Capture the
+        // actual rendered boxes, including gaps and wrapping widths, instead
+        // of attempting to recreate Material's responsive spacing rules.
+        freezeInlineTypography(original,clone);
+        for (var i=0;i<original.children.length;i++) {
+            var child=original.children[i], copy=clone.children[i];
+            var r=child.getBoundingClientRect(), css=getComputedStyle(child);
+            if(css.display==='none') {
+                copy.style.setProperty('display','none','important');
+                continue;
+            }
+            copyComputed(copy,css,['display','font-family','font-size','font-weight',
+                'font-style','line-height','letter-spacing','word-spacing','text-align',
+                'white-space','word-wrap','word-break','color','padding-top','padding-right',
+                'padding-bottom','padding-left']);
+            copy.style.setProperty('position','absolute','important');
+            copy.style.setProperty('box-sizing','border-box','important');
+            copy.style.setProperty('left',(r.left-bounds.left-original.clientLeft+original.scrollLeft)+'px','important');
+            copy.style.setProperty('top',(r.top-bounds.top-original.clientTop+original.scrollTop)+'px','important');
+            copy.style.setProperty('right','auto','important');
+            copy.style.setProperty('bottom','auto','important');
+            copy.style.setProperty('width',(r.width||r.right-r.left)+'px','important');
+            copy.style.setProperty('height',(r.height||r.bottom-r.top)+'px','important');
+            copy.style.setProperty('min-width','0','important');
+            copy.style.setProperty('min-height','0','important');
+            copy.style.setProperty('max-width','none','important');
+            copy.style.setProperty('max-height','none','important');
+            copy.style.setProperty('margin','0','important');
+        }
+    }
+    function captureExtra(node) {
+        var css=getComputedStyle(node), r=node.getBoundingClientRect();
+        if(css.display==='none'||css.visibility==='collapse'||
+            (css.visibility==='hidden'&&!node.hasAttribute(VISUAL_WAIT))||
+            r.width<=0||r.height<=0)return null;
+        // A hidden ancestor (e.g. Show playback progress off) produces
+        // a zero rectangle. Never resurrect disabled display options.
+        var clone=markClone(node.cloneNode(true),'extra-text');
+        stripIds(clone);
+        freezeInlineTypography(node,clone);
+        copyComputed(clone,css,textMetrics);
+        copyComputed(clone,css,['display','font-family','font-size','font-weight','font-style',
+            'line-height','letter-spacing','word-spacing','text-align','white-space','word-wrap',
+            'word-break','color','padding-top','padding-right','padding-bottom','padding-left',
+            'overflow-x','overflow-y','text-overflow','direction']);
+        clone.style.setProperty('position','fixed','important');
+        clone.style.setProperty('box-sizing','border-box','important');
+        clone.style.setProperty('left',r.left+'px','important');
+        clone.style.setProperty('top',r.top+'px','important');
+        clone.style.setProperty('width',r.width+'px','important');
+        clone.style.setProperty('height',r.height+'px','important');
+        clone.style.setProperty('right','auto','important');
+        clone.style.setProperty('bottom','auto','important');
+        clone.style.setProperty('margin','0','important');
+        clone.style.setProperty('min-width','0','important');
+        clone.style.setProperty('min-height','0','important');
+        clone.style.setProperty('max-width','none','important');
+        clone.style.setProperty('max-height','none','important');
+        return {node:node,clone:clone,parent:node.parentNode};
+    }
+    function captureProgress(node) {
+        if(!node)return null;
+        var snapshot=captureExtra(node);
+        if(!snapshot)return null;
+        var clone=snapshot.clone, r=node.getBoundingClientRect();
+        clone.setAttribute(VISUAL_OVERLAY,'progress');
+        // Keep the actual resolved colors, not the changing CSS variables.
+        // Freeze both fill rectangles, including the translucent buffer.
+        var paint=['background-color','border-radius','box-shadow','overflow'];
+        copyComputed(clone,getComputedStyle(node),paint);
+        clone.style.setProperty('padding','0','important');
+        clone.style.setProperty('flex','none','important');
+        for(var i=0;i<node.children.length;i++){
+            var native=node.children[i], copy=clone.children[i];
+            var cr=native.getBoundingClientRect();
+            copyComputed(copy,getComputedStyle(native),paint.concat(['opacity','display']));
+            copy.style.setProperty('position','absolute','important');
+            copy.style.setProperty('box-sizing','border-box','important');
+            copy.style.setProperty('left',(cr.left-r.left)+'px','important');
+            copy.style.setProperty('top',(cr.top-r.top)+'px','important');
+            copy.style.setProperty('width',cr.width+'px','important');
+            copy.style.setProperty('height',cr.height+'px','important');
+            copy.style.setProperty('margin','0','important');
+            copy.style.setProperty('transition','none','important');
+        }
+        return snapshot;
+    }
+    function visualNodes(parts) {
+        var nodes=[parts.track].concat(parts.extra);
+        if(parts.progress)nodes.push(parts.progress);
+        return nodes;
+    }
+    function trackIdentity(parts) {
+        // Only stable track metadata participates in the identity. Neither
+        // elapsed time, buffer/fill widths, rating nor technical-format
+        // updates should restart the animation.
+        var metadata=[];
+        for(var i=0;i<parts.track.children.length;i++){
+            var child=parts.track.children[i];
+            if(child.tagName==='P' && (child.classList.contains('np-title') ||
+                child.classList.contains('np-text') || child.classList.contains('np-text-landscape')))
+                metadata.push(child.textContent.replace(/\s+/g,' ').trim());
+        }
+        var position=null;
+        for(var j=0;j<parts.extra.length;j++){
+            var node=parts.extra[j];
+            if(!node.classList.contains('np-tech'))continue;
+            // Material renders the queue counter after the technical <obj>.
+            // Ignore the queue length; adding tracks must not start a fade.
+            var direct='';
+            for(var k=0;k<node.childNodes.length;k++)
+                if(node.childNodes[k].nodeType===3)direct+=node.childNodes[k].nodeValue;
+            var match=/(\d+)\s*\/\s*\d+\s*$/.exec(direct);
+            if(match)position=match[1];
+        }
+        return {metadata:JSON.stringify(metadata),position:position};
+    }
+    function changedTrack(a,b) {
+        return a.metadata!==b.metadata ||
+            (a.position!==null && b.position!==null && a.position!==b.position);
+    }
+    function captureVisual() {
+        var parts=visualParts();
+        if (!parts) return null;
+        var t=parts.track, r=t.getBoundingClientRect(), css=getComputedStyle(t);
+        var text=markClone(t.cloneNode(true),'text');
+        stripIds(text);
+        // Keep the original text's exact rectangle and styling while Vue
+        // freely updates the real element beneath it.
+        copyComputed(text,css,textMetrics);
+        copyComputed(text,css,['box-sizing','text-align','font-family','font-size',
+            'font-weight','line-height','color','overflow-x','overflow-y']);
+        text.style.setProperty('position','fixed','important');
+        text.style.setProperty('left',r.left+'px','important');
+        text.style.setProperty('top',r.top+'px','important');
+        text.style.setProperty('width',(r.width||r.right-r.left)+'px','important');
+        text.style.setProperty('height',(r.height||r.bottom-r.top)+'px','important');
+        text.style.setProperty('max-height','none','important');
+        text.style.setProperty('margin','0','important');
+        text.style.setProperty('box-sizing','border-box','important');
+        freezeTextLayout(t,text,r);
+        var bg=null, bcss=getComputedStyle(parts.bg);
+        if (mode==='crossfade' && parts.bg.classList.contains('np-bgnd-cover') &&
+            bcss.backgroundImage!=='none' && getComputedStyle(parts.bgParent).display!=='none') {
+            bg=markClone(parts.bg.cloneNode(false),'background');
+            stripIds(bg);
+            // Copy the already-used CSS URL and actual computed layout/filter
+            // because Material's geometry rules target only its first child.
+            // No explicit preload request; browser cache policy still applies.
+            copyComputed(bg,bcss,['position','top','left','right','bottom','width','height',
+                'box-sizing','margin-top','margin-left','margin-right','margin-bottom',
+                'background-image','background-color','background-size','background-repeat',
+                'background-position','filter','-webkit-filter','transform','transform-origin',
+                'box-shadow','overflow','backdrop-filter','-webkit-backdrop-filter']);
+        }
+        var extras=[];
+        for(var i=0;i<parts.extra.length;i++){
+            var extra=captureExtra(parts.extra[i]);
+            if(extra)extras.push(extra);
+        }
+        var progress=captureProgress(parts.progress);
+        if(progress)extras.push(progress);
+        return {parts:parts,text:text,bg:bg,bgImage:parts.bg.style.backgroundImage,extras:extras,masked:[],fading:[],
+            identity:trackIdentity(parts),artworkHeld:false,
+            scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
+    }
+    function absoluteUrl(url) {
+        var a=document.createElement('a');a.href=url;return a.href;
+    }
+    function matchesArtwork(cssImage,url) {
+        if(!cssImage||!url)return false;
+        var match=/^url\((?:"([^"]*)"|'([^']*)'|([^)]*))\)$/.exec(cssImage);
+        return !!match && absoluteUrl(match[1]||match[2]||match[3])===absoluteUrl(url);
+    }
+    function releaseBackgroundUrl() {
+        if(bgHold)bgHold.node.removeAttribute(BG_HOLD);
+        if(bgRule)bgRule.removeProperty('background-image');
+        bgHold=null;
+    }
+    function clearBackgroundHold() {
+        clearTimeout(bgTimer);
+        releaseBackgroundUrl();
+    }
+    function holdBackground(v,parts,img) {
+        // Only override the URL if the old and new artwork correspond exactly
+        // to the foreground. Never modify Vue's own style or native filters.
+        var node=parts.bg, css=getComputedStyle(node);
+        if(!bgRule || !node.classList.contains('np-bgnd-cover') ||
+            getComputedStyle(parts.bgParent).display==='none' ||
+            css.visibility!=='visible' || css.opacity!=='1' ||
+            !matchesArtwork(v.bgImage,previous.url) ||
+            !matchesArtwork(node.style.backgroundImage,img.getAttribute('src')) ||
+            v.bgImage===node.style.backgroundImage)return;
+        bgRule.setProperty('background-image',v.bgImage,'important');
+        if(!bgRule.getPropertyValue('background-image'))return;
+        bgHold={node:node,target:node.style.backgroundImage};
+        node.setAttribute(BG_HOLD,'');
+    }
+    function beginBackgroundSwitch(parts) {
+        if(!bgHold)return;
+        if(bgHold.node!==parts.bg || !parts.bg.classList.contains('np-bgnd-cover') ||
+            parts.bg.style.backgroundImage!==bgHold.target){
+            clearBackgroundHold();return;
+        }
+        bgTimer=setTimeout(releaseBackgroundUrl,duration/2);
+    }
+    function maskText(v,parts) {
+        var nodes=visualNodes(parts);
+        for(var i=0;i<nodes.length;i++){
+            var node=nodes[i];
+            if(v.masked.indexOf(node)<0)v.masked.push(node);
+            node.setAttribute(VISUAL_WAIT,'');
+        }
+    }
+    function startTextFade(v,parts) {
+        // Fade the live native incoming text rather than a second frozen
+        // clone: elapsed/remaining time must continue updating during fade.
+        // Opacity alone does not affect Material's flex layout.
+        var nodes=visualNodes(parts);
+        for(var i=0;i<nodes.length;i++){
+            var node=nodes[i];
+            v.fading.push(node);
+            node.setAttribute(TEXT_FADE,'');
+        }
+        for(var j=0;j<v.masked.length;j++)v.masked[j].removeAttribute(VISUAL_WAIT);
+        v.masked=[];
+        if(v.artworkHeld)v.parts.bg.removeAttribute(VISUAL_WAIT);
+        v.text.style.opacity='0';
+        for(var k=0;k<v.extras.length;k++)v.extras[k].clone.style.opacity='0';
+    }
+    function clearVisualOverlay() {
+        if (!visualOverlay) return;
+        var v=visualOverlay;
+        for(var i=0;i<v.masked.length;i++)v.masked[i].removeAttribute(VISUAL_WAIT);
+        for(var j=0;j<v.fading.length;j++)v.fading[j].removeAttribute(TEXT_FADE);
+        if(v.artworkHeld)v.parts.bg.removeAttribute(VISUAL_WAIT);
+        if(v.text.parentNode)v.text.parentNode.removeChild(v.text);
+        for(var k=0;k<v.extras.length;k++){
+            var clone=v.extras[k].clone;
+            if(clone.parentNode)clone.parentNode.removeChild(clone);
+        }
+        if(v.bg && v.bg.parentNode)v.bg.parentNode.removeChild(v.bg);
+        visualOverlay=null;
+    }
+    function holdVisual(img,includeArtwork) {
+        var v=previous.visual, parts=visualParts();
+        if (!v || !parts || v.parts.track!==parts.track || v.parts.wrapper!==parts.wrapper ||
+            v.parts.bg!==parts.bg || v.parts.bgParent!==parts.bgParent ||
+            v.parts.controls!==parts.controls) return false;
+        visualOverlay=v;
+        parts.wrapper.appendChild(v.text);
+        v.text.scrollTop=v.scrollTop;
+        v.text.scrollLeft=v.scrollLeft;
+        for(var i=0;i<v.extras.length;i++){
+            var extra=v.extras[i];
+            if(!parts.controls.contains(extra.parent)) {
+                if(extra.clone.getAttribute(VISUAL_OVERLAY)!=='progress')return false;
+                parts.controls.appendChild(extra.clone);
+            } else extra.parent.appendChild(extra.clone);
+        }
+        maskText(v,parts);
+        if(!includeArtwork)return true;
+        v.artworkHeld=true;
+        if (v.bg) {
+            v.bg.style.transition='none';
+            v.bg.style.opacity='1';
+            parts.bgParent.appendChild(v.bg);
+        }
+        if(mode==='crossfade')parts.bg.setAttribute(VISUAL_WAIT,'');
+        else if(mode==='sync')holdBackground(v,parts,img);
+        return true;
+    }
+    function geometry(img) {
+        var r = img.getBoundingClientRect(), p = img.parentNode.getBoundingClientRect();
+        return {left:r.left-p.left-img.parentNode.clientLeft,
+                top:r.top-p.top-img.parentNode.clientTop,
+                width:r.width || r.right-r.left, height:r.height || r.bottom-r.top};
+    }
+    function sameGeometry(a,b) {
+        return a && b && Math.abs(a.left-b.left)<1 && Math.abs(a.top-b.top)<1 &&
+            Math.abs(a.width-b.width)<1 && Math.abs(a.height-b.height)<1;
+    }
+    function normal(img) {
+        var g = geometry(img);
+        // Material's intentionally dimmed placeholders/overlays keep their
+        // native behavior; also decline unusual/invisible layouts.
+        return g.width>0 && g.height>0 && !img.classList.contains('np-trans') &&
+            !img.classList.contains('np-cover-dim') && getComputedStyle(img).opacity === '1' &&
+            !img.parentNode.querySelector('.np-emblem, .np-skip');
+    }
+    function snapshot(img, url) {
+        var g = geometry(img), css = getComputedStyle(img), c = document.createElement('canvas');
+        if (!img.complete || !img.naturalWidth || !img.naturalHeight || !g.width || !g.height) return null;
+        // Bound memory to two ~4 MiB RGBA surfaces even on a 4K display.
+        var scale = Math.min(window.devicePixelRatio || 1, 1024/Math.max(g.width,g.height));
+        c.width = Math.max(1, Math.round(g.width*scale));
+        c.height = Math.max(1, Math.round(g.height*scale));
+        var ctx = c.getContext('2d');
+        if (!ctx) return null;
+        var fit = Math.min(c.width/img.naturalWidth,c.height/img.naturalHeight);
+        var w = img.naturalWidth*fit,h = img.naturalHeight*fit;
+        // No readback (works for cross-origin covers too). No second image request.
+        ctx.drawImage(img,(c.width-w)/2,(c.height-h)/2,w,h);
+        c.setAttribute(OVERLAY,'');
+        c.setAttribute('aria-hidden','true');
+        c.style.cssText = 'position:absolute;pointer-events:none;z-index:1;margin:0;padding:0;border:0;opacity:1;';
+        c.style.left=g.left+'px'; c.style.top=g.top+'px';
+        c.style.width=g.width+'px'; c.style.height=g.height+'px';
+        c.style.borderRadius=css.borderRadius; c.style.boxShadow=css.boxShadow;
+        c.style.backgroundColor=css.backgroundColor;
+        var visual=captureVisual();
+        if (!visual) return null;
+        return {canvas:c,url:url,geometry:g,parent:img.parentNode,visual:visual};
+    }
+    function showPrevious(img) {
+        if (!previous || previous.parent !== img.parentNode ||
+            !sameGeometry(previous.geometry,geometry(img))) return;
+        if (!holdVisual(img,true)) { disable('changed-layout'); return; }
+        overlay = previous.canvas;
+        overlay.style.transition='none'; overlay.style.opacity='1';
+        // Attach before masking the native replacement. MutationObserver runs
+        // after Vue's DOM patch and before the browser's next normal paint.
+        parent.appendChild(overlay);
+        waitingImage=img;
+        img.setAttribute(WAIT,'');
+    }
+    function finish(img,url,token) {
+        if (stopped || token!==serial) return;
+        try {
+            if (getImage()!==img || img.getAttribute('src')!==url) { sync(); return; }
+            if (!normal(img)) { sync(); return; }
+            var next = snapshot(img,url);
+            if (!next) { disable('snapshot-unavailable'); return; }
+            cancelPending();
+            previous=next;
+            state.ready=true;
+            if (!overlay) return;
+            beginVisualFade(visualOverlay,overlay);
+        } catch(e) { disable('render-fallback'); }
+    }
+    function beginVisualFade(v,old) {
+        // Shared timeline for full artwork transitions and metadata-only
+        // transitions. No canvas is attached and no background attribute,
+        // URL or opacity is changed when the cover stays the same.
+        var bg=v.artworkHeld?v.bg:null;
+        var transition='opacity '+duration+'ms ease-in-out';
+        if(old)old.style.transition=transition;
+        if(bg)bg.style.transition=transition;
+        v.text.style.transition=transition;
+        for(var i=0;i<v.extras.length;i++)v.extras[i].clone.style.transition=transition;
+        frame=requestAnimationFrame(function(){
+            frame=undefined;
+            if(visualOverlay!==v || stopped)return;
+            try {
+                if(waitingImage)waitingImage.removeAttribute(WAIT);
+                waitingImage=null;
+                var parts=visualParts();
+                if(!parts){disable('unsupported-dom');return;}
+                startTextFade(v,parts);
+                if(v.artworkHeld && mode==='sync')beginBackgroundSwitch(parts);
+                if(old)old.style.opacity='0';
+                if(bg)bg.style.opacity='0';
+                clearTimeout(fadeTimer);
+                fadeTimer=setTimeout(function(){if(visualOverlay===v)removeOverlay();},duration+100);
+            } catch(e) { disable('render-fallback'); }
+        });
+        // Safety bound for a hidden/stalled document whose frame never runs.
+        fadeTimer=setTimeout(function(){if(visualOverlay===v)removeOverlay();},duration+2000);
+    }
+    function fadeSameArtwork(img,visual) {
+        // Capture the incoming state before masking it, and cancel any
+        // in-progress transition before installing the previous text.
+        removeOverlay();
+        if(!holdVisual(img,false)){disable('changed-layout');return;}
+        previous.visual=visual;
+        beginVisualFade(visualOverlay,null);
+    }
+    function onLoad() {
+        var img=listeningImage, url=source, token=serial;
+        if (!img || !img.complete || !img.naturalWidth) return;
+        img.removeEventListener('load',onLoad);
+        // decode() is optional on older Fire OS WebViews. Their load event
+        // and natural dimensions are the compatibility fallback.
+        if (typeof img.decode==='function') {
+            try {
+                img.decode().then(function(){finish(img,url,token);},function(){
+                    if (token===serial && !stopped) disable('decode-fallback');
+                });
+            } catch(e) { disable('decode-fallback'); }
+        } else finish(img,url,token);
+    }
+    function sync(force) {
+        if (stopped) return;
+        try {
+            var next=getImage();
+            if (!next) { disable('unsupported-dom'); return; }
+            var url=next.getAttribute('src'), p=next.parentNode;
+            if (parent && p!==parent && !force) { disable('changed-layout'); return; }
+            if (!normal(next)) {
+                cancelPending(); removeOverlay(); previous=null;
+                image=null; parent=p; source=null; state.ready=false;
+                return;
+            }
+            if(visualOverlay) {
+                var parts=visualParts(), held=visualOverlay.parts;
+                if(!parts || parts.track!==held.track || parts.wrapper!==held.wrapper ||
+                    parts.bg!==held.bg || parts.bgParent!==held.bgParent ||
+                    parts.controls!==held.controls) {
+                    disable('changed-layout');return;
+                }
+                if(bgHold && (bgHold.node!==parts.bg ||
+                    parts.bg.style.backgroundImage!==bgHold.target ||
+                    !parts.bg.classList.contains('np-bgnd-cover')))
+                    clearBackgroundHold();
+                if(waitingImage || (frame!==undefined && !visualOverlay.fading.length))maskText(visualOverlay,parts);
+                else if(visualOverlay.fading.length) {
+                    // Unexpected replacement of a live incoming element
+                    // during the fade: clean up rather than leave stale text.
+                    var current=visualNodes(parts);
+                    if(current.length!==visualOverlay.fading.length ||
+                        current.some(function(n){return visualOverlay.fading.indexOf(n)<0;})) {
+                        removeOverlay();
+                    }
+                }
+            }
+            if (!force && next===image && url===source) {
+                // A new track may reuse exactly the same cover URL.
+                // Keep the images native and fade only track information
+                // and progress. Ordinary time/buffer updates just refresh
+                // the detached snapshot, including during a live fade.
+                if (previous && previous.url===url && !waitingImage) {
+                    var visual=captureVisual();
+                    if(!visual){disable('unsupported-dom');return;}
+                    if(changedTrack(previous.visual.identity,visual.identity))
+                        fadeSameArtwork(next,visual);
+                    else previous.visual=visual;
+                }
+                return;
+            }
+            cancelPending(); removeOverlay();
+            if (force || (previous && !sameGeometry(previous.geometry,geometry(next)))) previous=null;
+            state.ready=false;
+            image=next; parent=p; source=url;
+            if (previous && previous.url!==url) showPrevious(next);
+            if(stopped)return;
+            listeningImage=next;
+            next.addEventListener('load',onLoad);
+            loadTimer=setTimeout(function(){ disable('load-timeout'); },loadLimit);
+            onLoad();
+        } catch(e) { disable('render-fallback'); }
+    }
+    function onResize() { sync(true); }
+    function relevant(records) {
+        var parts=previous && previous.visual ? previous.visual.parts : (image && visualParts());
+        for (var i=0;i<records.length;i++) {
+            var r=records[i], t=r.target, e=t.nodeType===1?t:t.parentElement;
+            if(!e)continue;
+            if(e.closest && e.closest('['+OVERLAY+'],['+VISUAL_OVERLAY+']'))continue;
+            if(r.type==='childList') {
+                var nodes=Array.prototype.slice.call(r.addedNodes).concat(Array.prototype.slice.call(r.removedNodes));
+                if(nodes.length && nodes.every(function(n){return n.nodeType===1 &&
+                    (n.hasAttribute(OVERLAY)||n.hasAttribute(VISUAL_OVERLAY));}))continue;
+            }
+            if (r.type==='attributes') {
+                if (t===image || t===parent || (parent && t.parentNode===parent && t.tagName==='IMG') ||
+                    (r.attributeName==='id' && parent && t.contains(parent))) return true;
+                if(parts && (e===parts.bg || e===parts.bgParent || e===parts.track ||
+                    e===parts.wrapper || parts.track.contains(e)))return true;
+                if(parts && parts.controls.contains(e) &&
+                    (e.classList.contains('np-tech')||e.classList.contains('np-pos')||
+                     e.classList.contains('np-duration')||e===parts.controls ||
+                     (parts.progress && (e===parts.progress || parts.progress.contains(e)))))return true;
+            } else {
+                if (parent && (e===parent || parent.contains(e) || e.contains(parent))) return true;
+                if(parts && (parts.wrapper.contains(e)||parts.bgParent.contains(e)||
+                    e.contains(parts.wrapper)||e.contains(parts.bgParent)))return true;
+                if(parts && (e.contains(parts.controls)||parts.controls.contains(e))) {
+                    return true;
+                }
+            }
+        }
+        return !!parent && !app.contains(parent);
+    }
+    function start(remaining) {
+        if (stopped) return;
+        try {
+            app=document.getElementById('app');
+            if (!app || !app.querySelector('#np-page .np-cover')) {
+                if (remaining>0) { retryTimer=setTimeout(function(){start(remaining-1);},250); return; }
+                disable('unsupported-dom'); return;
+            }
+            var first=getImage();
+            if (!first) { disable('unsupported-dom'); return; }
+            parent=first.parentNode;
+            style=document.createElement('style');
+            style.textContent='.np-bgnd .np-bgnd-cover['+BG_HOLD+']{}'+
+                'img['+WAIT+'],['+VISUAL_WAIT+']{visibility:hidden!important;}'+
+                // Chromium 39 (Android 5.1 WebView) requires prefixed keyframes
+                // and animation; keep the standard form for newer engines.
+                '@-webkit-keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
+                '@keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
+                '['+TEXT_FADE+']{-webkit-animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;'+
+                'animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}';
+            document.head.appendChild(style);
+            try{bgRule=style.sheet.cssRules[0].style;}catch(e){bgRule=null;}
+            observer=new MutationObserver(function(records){if(relevant(records))sync(false);});
+            observer.observe(app,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','class','id','srcset','style']});
+            window.addEventListener('resize',onResize);
+            window.addEventListener('pagehide',onPageHide);
+            report('active');
+            sync(false);
+        } catch(e) { disable('unsupported-dom'); }
+    }
+    if (!npOnly()) { report('unsupported-mode'); return state.status; }
+    if (!compatibleVersion()) { report('unsupported-version'); return state.status; }
+    if (!window.MutationObserver || !window.requestAnimationFrame || !window.cancelAnimationFrame) {
+        report('unsupported-webview'); return state.status;
+    }
+    start(20);
+    return state.status;
+})()
