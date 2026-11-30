@@ -645,7 +645,7 @@
         c.style.backgroundColor=css.backgroundColor;
         var visual=captureVisual();
         if (!visual) return null;
-        return {canvas:c,url:url,image:img,geometry:g,parent:img.parentNode,visual:visual};
+        return {canvas:c,url:url,geometry:g,parent:img.parentNode,visual:visual};
     }
     function showPrevious(img) {
         if (!previous || previous.parent !== img.parentNode ||
@@ -790,8 +790,7 @@
     function awaitArtwork(img,url,bgUrl){
         var token=serial;
         var needsBackground=bgUrl && (!previous || previous.visual.bgUrl!==bgUrl);
-        var needsCover=!previous || previous.url!==url || previous.image!==img;
-        var remaining=(needsCover?1:0)+(needsBackground?1:0);
+        var remaining=needsBackground?2:1;
         pending={token:token};
         function ready(){
             if(stopped || token!==serial)return;
@@ -800,8 +799,7 @@
         loadTimer=setTimeout(function(){
             if(token===serial && !stopped)disable('load-timeout');
         },loadLimit);
-        if(!remaining){finish(img,url,token);return;}
-        if(needsCover)awaitImage(img,null,token,ready);
+        awaitImage(img,null,token,ready);
         if(needsBackground && token===serial && !stopped){
             backgroundProbe=new Image();
             awaitImage(backgroundProbe,bgUrl,token,ready);
