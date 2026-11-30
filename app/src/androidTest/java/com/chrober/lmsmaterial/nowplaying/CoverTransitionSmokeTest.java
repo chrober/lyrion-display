@@ -69,6 +69,8 @@ public final class CoverTransitionSmokeTest {
         final CountDownLatch page = new CountDownLatch(1);
         final CountDownLatch requested = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
+        final CountDownLatch backgroundRequested = new CountDownLatch(1);
+        final CountDownLatch releaseBackground = new CountDownLatch(1);
         final byte[] nextImage = png(Color.BLUE);
         final ServerSocket server;
         final ExecutorService requests = Executors.newCachedThreadPool();
@@ -87,12 +89,16 @@ public final class CoverTransitionSmokeTest {
                 while ((line = input.readLine()) != null && !line.isEmpty()) { }
                 boolean cover = request.startsWith("GET /slow.png ");
                 if (cover) requested.countDown();
-                boolean ready = cover && release.await(10, TimeUnit.SECONDS);
+                boolean background = request.startsWith("GET /background.png ");
+                boolean fast = request.startsWith("GET /fast.png ");
+                if (background) backgroundRequested.countDown();
+                boolean ready = fast || (cover && release.await(12, TimeUnit.SECONDS))
+                        || (background && releaseBackground.await(12, TimeUnit.SECONDS));
                 byte[] body = ready ? nextImage : new byte[0];
-                String status = ready ? "200 OK" : cover ? "504 Gateway Timeout" : "404 Not Found";
+                String status = ready ? "200 OK" : (cover || background) ? "504 Gateway Timeout" : "404 Not Found";
                 OutputStream output = client.getOutputStream();
                 output.write(("HTTP/1.1 " + status + "\r\nContent-Type: image/png\r\n"
-                        + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n")
+                        + "Cache-Control: max-age=3600\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n")
                         .getBytes(StandardCharsets.US_ASCII));
                 output.write(body);
                 output.flush();
@@ -290,6 +296,31 @@ public final class CoverTransitionSmokeTest {
             assertTrue("Replacement cover requested", requested.await(4, TimeUnit.SECONDS));
         }
 
+        void changeArtwork(String cover, String background, String title) throws Exception {
+            eval("(function(){var old=document.querySelector('img.np-cover');"
+                    + "var next=old.cloneNode(false);next.src='" + cover + "';"
+                    + "old.parentNode.replaceChild(next,old);"
+                    + "document.querySelector('#np-track-info .np-title').textContent='" + title + "';"
+                    + "document.querySelector('.np-bgnd>div').style.backgroundImage='url(" + background + ")';"
+                    + "return true;})()");
+        }
+
+        void assertHeld() throws Exception {
+            await(MASKED, "true");
+            assertEquals("false", eval(READY));
+            assertEquals("true", eval(OVERLAY));
+            assertEquals("\"Old track\"", eval(
+                    "document.querySelector('[data-lyrion-visual-overlay=text] .np-title').textContent"));
+            assertEquals("false", eval("!!document.querySelector('[data-lyrion-text-fade],[data-lyrion-effect]')"));
+        }
+
+        void assertClean() throws Exception {
+            await(OVERLAY, "false");
+            assertEquals("false", eval("!!document.querySelector('[data-lyrion-visual-overlay],"
+                    + "[data-lyrion-visual-wait],[data-lyrion-bg-hold],[data-lyrion-text-fade],"
+                    + "[data-lyrion-cover-wait],[data-lyrion-effect]')"));
+        }
+
         // Observe transient markers in the browser rather than racing the
         // 1.5-second animation with several instrumentation round trips.
         // Update real native playback fields at fade start; a second observer
@@ -342,6 +373,7 @@ public final class CoverTransitionSmokeTest {
 
         @Override public void close() {
             release.countDown();
+            releaseBackground.countDown();
             try { server.close(); } catch (IOException ignored) { }
             requests.shutdownNow();
             scenario.onActivity(activity -> {
@@ -354,6 +386,153 @@ public final class CoverTransitionSmokeTest {
                 }
             });
             scenario.close();
+        }
+    }
+
+    @Test public void parallelArtworkReadinessHoldsBothOrders() throws Exception {
+        for (boolean coverFirst : new boolean[]{true, false}) {
+            try (Fixture f = new Fixture("6.5.0", true)) {
+                f.install(coverFirst ? "sync" : "crossfade");
+                f.await(READY, "true");
+                f.eval("window.oldBackground=getComputedStyle(document.querySelector('.np-bgnd>div')).backgroundImage");
+                f.changeArtwork("/slow.png", "/background.png", "New track");
+                assertTrue("Cover request must start independently", f.requested.await(4, TimeUnit.SECONDS));
+                assertTrue("Background request must start independently", f.backgroundRequested.await(4, TimeUnit.SECONDS));
+                f.assertHeld();
+                if (coverFirst) {
+                    f.release.countDown();
+                    f.await("document.querySelector('img.np-cover').complete", "true");
+                    assertEquals("true", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).backgroundImage===window.oldBackground"));
+                } else {
+                    f.releaseBackground.countDown();
+                    SystemClock.sleep(300);
+                    assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
+                }
+                f.assertHeld();
+                f.release.countDown();
+                f.releaseBackground.countDown();
+                f.await(READY, "true");
+                f.assertClean();
+                assertEquals("\"New track\"", f.eval("document.querySelector('#np-track-info .np-title').textContent"));
+            }
+        }
+    }
+
+    @Test public void backgroundDecodeIsRequiredEvenForSharedUrl() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.install("blur-crossfade");
+            f.await(READY, "true");
+            // Gate only the detached background probe, including on legacy
+            // WebViews where the native image uses the load-event fallback.
+            f.eval("(function(){var NativeImage=window.Image;window.Image=function(){"
+                    + "var img=new NativeImage();img.decode=function(){return {then:function(ok){"
+                    + "window.finishBackgroundDecode=ok;}};};return img;};return true;})()");
+            f.replaceCover();
+            f.release.countDown();
+            f.await("typeof window.finishBackgroundDecode==='function'", "true");
+            f.await("document.querySelector('img.np-cover').complete", "true");
+            f.assertHeld();
+            f.eval("window.finishBackgroundDecode()");
+            f.await(READY, "true");
+            f.assertClean();
+        }
+    }
+
+    @Test public void cachedArtworkAndLegacyLoadFallback() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.eval("(function(){HTMLImageElement.prototype.decode=undefined;"
+                    + "var img=new Image();img.onload=function(){window.cached=true;};"
+                    + "img.src='/fast.png';return true;})()");
+            f.await("window.cached===true", "true");
+            f.install("sync");
+            f.await(READY, "true");
+            f.changeArtwork("/fast.png", "/fast.png", "Cached track");
+            f.await(READY, "true");
+            f.assertClean();
+            assertEquals("\"Cached track\"", f.eval("document.querySelector('#np-track-info .np-title').textContent"));
+        }
+    }
+
+    @Test public void animationsOffStillWaitsForBackgroundWithoutFade() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.eval(CoverTransition.javascript(ApplicationProvider.getApplicationContext(),
+                    "crossfade", "crossfade", "crossfade", 1500, false));
+            f.await(READY, "true");
+            f.eval("(function(){window.fadeSeen=false;new MutationObserver(function(){"
+                    + "if(document.querySelector('[data-lyrion-text-fade],[data-lyrion-effect]'))window.fadeSeen=true;"
+                    + "}).observe(document.getElementById('app'),{subtree:true,attributes:true});return true;})()");
+            f.changeArtwork("/slow.png", "/background.png", "New track");
+            assertTrue(f.backgroundRequested.await(4, TimeUnit.SECONDS));
+            f.release.countDown();
+            f.await("document.querySelector('img.np-cover').complete", "true");
+            f.assertHeld();
+            assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-bg-hold]')"));
+            f.releaseBackground.countDown();
+            f.await(READY, "true");
+            f.assertClean();
+            assertEquals("false", f.eval("window.fadeSeen"));
+        }
+    }
+
+    @Test public void disabledBackgroundAndSameArtworkDoNotCreateProbes() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.eval("document.querySelector('.np-bgnd>div').className='np-bgnd-cover-none'");
+            f.install("sync");
+            f.await(READY, "true");
+            f.eval("(function(){window.probes=0;var NativeImage=window.Image;window.Image=function(){"
+                    + "window.probes++;return new NativeImage();};return true;})()");
+            f.changeArtwork("/slow.png", "/background.png", "New track");
+            f.await(MASKED, "true");
+            f.release.countDown();
+            f.await(READY, "true");
+            f.assertClean();
+            f.assertSameCoverFade("data-lyrion-text-fade", "Same album");
+            assertEquals("0", f.eval("window.probes"));
+        }
+    }
+
+    @Test public void staleBackgroundDecodeCannotFinishNewerTrack() throws Exception {
+        try (Fixture f = new Fixture("6.5.0", true)) {
+            f.install("sync");
+            f.await(READY, "true");
+            f.eval("(function(){var NativeImage=window.Image;window.Image=function(){"
+                    + "var img=new NativeImage();if(!window.firstProbe){window.firstProbe=true;"
+                    + "img.decode=function(){return {then:function(ok){window.staleDecode=ok;}};};}"
+                    + "return img;};return true;})()");
+            f.changeArtwork("/slow.png", "/background.png", "Stale track");
+            f.release.countDown();
+            f.releaseBackground.countDown();
+            f.await("typeof window.staleDecode==='function'", "true");
+            f.assertHeld();
+            f.changeArtwork("/fast.png", "/fast.png", "Latest track");
+            f.await(READY, "true");
+            f.assertClean();
+            f.eval("window.staleDecode()");
+            assertEquals("true", f.eval(READY));
+            assertEquals("\"Latest track\"", f.eval("document.querySelector('#np-track-info .np-title').textContent"));
+            f.assertClean();
+        }
+    }
+
+    @Test public void imageAndDecodeFailuresAndTimeoutRestoreNativeRendering() throws Exception {
+        for (String failure : new String[]{"cover", "background", "decode", "timeout"}) {
+            try (Fixture f = new Fixture("6.5.0", true)) {
+                f.install("sync");
+                f.await(READY, "true");
+                if (failure.equals("decode")) {
+                    f.eval("(function(){var NativeImage=window.Image;window.Image=function(){"
+                            + "var img=new NativeImage();img.decode=function(){return {then:function(ok,fail){fail();}};};"
+                            + "return img;};return true;})()");
+                }
+                f.changeArtwork(failure.equals("cover") ? "/missing.png" : "/fast.png",
+                        failure.equals("background") ? "/missing.png" :
+                                failure.equals("timeout") ? "/background.png" : "/fast.png", "Failed track");
+                if (failure.equals("timeout")) f.await(MASKED, "true");
+                f.await(STATUS, failure.equals("timeout") ? "\"load-timeout\"" : "\"decode-fallback\"");
+                f.assertClean();
+                assertEquals("\"visible\"", f.eval("getComputedStyle(document.getElementById('np-track-info')).visibility"));
+                assertEquals("\"Failed track\"", f.eval("document.querySelector('#np-track-info .np-title').textContent"));
+            }
         }
     }
 
