@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check classic Android launcher icons before packaging the APK.
+"""Check the active drawable launcher icons before packaging the APK.
 
 Fire OS 6 / Android API 25 uses the legacy launcher resources. This check
 ensures only PNG variants are committed and that each has the intended size.
@@ -16,7 +16,7 @@ SIZES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 for density, expected_size in SIZES.items():
-    folder = RES / f"mipmap-{density}"
+    folder = RES / f"drawable-{density}"
     png = folder / "ic_launcher.png"
     old_webp = folder / "ic_launcher.webp"
     assert png.is_file(), f"Missing PNG icon: {png}"
@@ -50,7 +50,7 @@ if len(argv) > 1:
             if len(header) == 24 and header[:8] == PNG_SIGNATURE and header[12:16] == b"IHDR":
                 png_dimensions[name] = unpack(">II", header[16:24])
         for density, expected_size in SIZES.items():
-            prefix = f"res/mipmap-{density}"
+            prefix = f"res/drawable-{density}"
             named = [
                 n for n in png_dimensions if n.startswith(prefix)
                 and n.endswith("/ic_launcher.png")
