@@ -491,7 +491,7 @@ public final class MainActivity extends Activity {
             boolean background = backgroundCheckbox.isChecked();
             boolean applicable = animate && background;
             trackTransitionControls.setVisibility(animate ? View.VISIBLE : View.GONE);
-            backgroundTransitionControls.setVisibility(animate || background ? View.VISIBLE : View.GONE);
+            backgroundTransitionControls.setVisibility(animate ? View.VISIBLE : View.GONE);
             backgroundTransitionControls.setAlpha(applicable ? 1f : .45f);
             backgroundTransitionSpinner.setEnabled(applicable);
             backgroundTransitionSpinner.setFocusable(applicable);

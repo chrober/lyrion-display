@@ -256,6 +256,51 @@ public final class SettingsSmokeTest {
         }
     }
 
+    @Test public void disablingAnimationsHidesAllTransitionSettings() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                View root = activity.findViewById(android.R.id.content);
+                android.widget.CheckBox animate = root.findViewWithTag("settings:animate_track_changes");
+                android.widget.CheckBox background = root.findViewWithTag("settings:show_background_image");
+                android.widget.Spinner bgMode = root.findViewWithTag("settings:background_transition");
+                android.widget.Spinner textMode = root.findViewWithTag("settings:track_text_transition");
+                android.widget.Spinner duration = root.findViewWithTag("settings:transition_duration");
+                assertTrue(animate.isChecked());
+                assertTrue(background.isChecked());
+                assertTrue(bgMode.isShown());
+                assertTrue(bgMode.isEnabled());
+                assertTrue(textMode.isShown());
+                assertTrue(duration.isShown());
+                int bgSelection = bgMode.getSelectedItemPosition();
+                int textSelection = textMode.getSelectedItemPosition();
+                int durationSelection = duration.getSelectedItemPosition();
+                animate.performClick();
+                assertFalse(bgMode.isShown());
+                assertFalse(textMode.isShown());
+                assertFalse(duration.isShown());
+                assertFalse(findText(root, "Background transition").isShown());
+                assertFalse(findText(root, "Track text transition").isShown());
+                assertFalse(findText(root, "Transition duration").isShown());
+                assertTrue(background.isShown());
+                assertTrue(background.isChecked());
+                background.performClick();
+                assertFalse(bgMode.isShown());
+                assertFalse(textMode.isShown());
+                assertFalse(duration.isShown());
+                animate.performClick();
+                assertTrue(bgMode.isShown());
+                assertFalse(bgMode.isEnabled());
+                assertTrue(textMode.isShown());
+                assertTrue(duration.isShown());
+                background.performClick();
+                assertTrue(bgMode.isEnabled());
+                assertEquals(bgSelection, bgMode.getSelectedItemPosition());
+                assertEquals(textSelection, textMode.getSelectedItemPosition());
+                assertEquals(durationSelection, duration.getSelectedItemPosition());
+            });
+        }
+    }
+
     @Test public void settingsDoNotKeepDisplayAwake() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
