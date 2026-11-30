@@ -6,7 +6,7 @@ A release is published when a tag beginning with `v` is pushed (for example `v0.
 
 Published release tags and APKs are immutable: never rebuild or retag an existing release. The current release candidate, **v0.5.1** (versionCode **16**), retains the application ID, minSdk 22, Java 25 build toolchain and existing production signing certificate.
 
-Before publishing a runtime change, require green Android CI and device smoke tests on API 22, 25, 29 and 35, an independently reproducible source build, and physical-device acceptance on Fire TV and a tablet. For track transitions, include the [compatibility and rendering checks](TRACK_TRANSITIONS.md). Standard background switching is not proven crash-free; test it as the default and verify that opting out restores native rendering.
+Before publishing a runtime change, require green Android CI and device smoke tests on API 22, 25, 29 and 35, an independently reproducible source build, and physical-device acceptance on Fire TV and a tablet. For track transitions, include the [compatibility and rendering checks](TRACK_TRANSITIONS.md), including all nine effect choices, same-cover changes, rapid skips, visibility and persistence, and session scroll/focus restoration. Standard background switching is not proven crash-free; test it as the default and verify that opting out restores native rendering.
 
 The [signed RC workflow](../.github/workflows/release-candidate.yml) runs on a version-matched branch such as `rc/v0.5.1`. It independently verifies source reproducibility before signing and stores the APK as an Actions QA artifact only. It does not publish a release or submit to F-Droid. Use the same reviewed source for the final candidate and release; repeat acceptance if runtime code changes.
 
@@ -61,5 +61,3 @@ The `apksigcopier` check compares the signed APK to its original unsigned input.
 ## Debug builds
 
 Every successful pull request or `main` CI run publishes an installable **debug APK** named `lyrion-display-debug.apk` inside the `lyrion-display-debug` workflow artifact. Debug builds use Android's debug signing certificate and cannot be updated in-place with the production release APK (uninstall first).
-
-Cover transition, Background transition and Track text transition independently select from the same nine effects on the shared timeline. Foreground cover and Track Text default to Crossfade; background defaults to Standard. The playback progress bar always uses its original full-duration crossfade. Same-cover changes animate no artwork. Foreground Standard still uses a bounded snapshot to hold the outgoing cover until the midpoint.

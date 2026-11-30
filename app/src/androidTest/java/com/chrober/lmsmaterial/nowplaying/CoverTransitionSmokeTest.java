@@ -202,6 +202,23 @@ public final class CoverTransitionSmokeTest {
             assertEquals(script, expected, value);
         }
 
+        // Record the transient same-cover fade in the browser, even if a slow
+        // emulator does not service an instrumentation polling call until it ends.
+        void assertSameCoverFade(String marker, String title) throws Exception {
+            eval("(function(){window.sameCoverTrace=null;var observer=new MutationObserver(function(){"
+                    + "var t=document.getElementById('np-track-info');"
+                    + "if(!t.hasAttribute('" + marker + "'))return;"
+                    + "window.sameCoverTrace={artwork:!!document.querySelector("
+                    + "'img.np-cover[data-lyrion-effect],img[data-lyrion-cover-wait],"
+                    + ".np-bgnd>div[data-lyrion-effect],[data-lyrion-cover-overlay],"
+                    + "[data-lyrion-visual-overlay=background],[data-lyrion-bg-hold]')};"
+                    + "observer.disconnect();});observer.observe(document.getElementById('app'),"
+                    + "{subtree:true,attributes:true,attributeFilter:['" + marker + "']});"
+                    + "document.querySelector('#np-track-info .np-title').textContent='" + title + "';return true;})()");
+            await("!!window.sameCoverTrace", "true");
+            assertEquals("false", eval("window.sameCoverTrace.artwork"));
+        }
+
         void install() throws Exception {
             install("crossfade");
         }
@@ -490,7 +507,7 @@ public final class CoverTransitionSmokeTest {
             f.await(MASKED, "true");
             assertEquals("true", f.eval("!!document.querySelector('[data-lyrion-visual-overlay=background]')"));
             assertEquals("false", f.eval("!!document.querySelector('[data-lyrion-bg-hold]')"));
-            f.eval("(function(){window.blurTrace=null;var obs=new MutationObserver(function(){"
+            f.eval("(function(){window.blurTrace=null;var timer,obs;function record(){"
                     + "var marker='data-lyrion-effect',"
                     + "selectors=['img.np-cover','canvas[data-lyrion-cover-overlay]',"
                     + "'.np-bgnd>div:first-child','[data-lyrion-visual-overlay=background]',"
@@ -511,23 +528,26 @@ public final class CoverTransitionSmokeTest {
                     + "f.substring(0,split).indexOf(incoming?'blur(5px)':'blur(0px)')>=0&&"
                     + "f.substring(split).indexOf(incoming?'blur(0px)':'blur(5px)')>=0;}),"
                     + "duration:nodes.every(function(n){var css=getComputedStyle(n);"
-                    + "return parseFloat(css.animationDuration||css.webkitAnimationDuration)*1000===2000;}),"
+                    + "return parseFloat(css.animationDuration)*1000===2000||parseFloat(css.webkitAnimationDuration)*1000===2000;}),"
                     + "nativeFilter:frames.slice(2,4).every(function(f){return f.indexOf('brightness(')>=0;}),"
                     + "bar:bar.getAttribute('data-lyrion-text-fade'),barEffect:bar.hasAttribute(marker),"
                     + "hold:!!document.querySelector('[data-lyrion-bg-hold]')};"
-                    + "obs.disconnect();});obs.observe(document.getElementById('app'),"
-                    + "{subtree:true,attributes:true,attributeFilter:['data-lyrion-effect']});return true;})()");
+                    + "obs.disconnect();clearInterval(timer);} "
+                    + "obs=new MutationObserver(record);obs.observe(document.getElementById('app'),"
+                    + "{subtree:true,attributes:true,attributeFilter:['data-lyrion-effect']});"
+                    + "timer=setInterval(record,40);return true;})()");
             f.release.countDown();
             f.await("!!window.blurTrace", "true");
-            assertEquals("true", f.eval("window.blurTrace.full&&window.blurTrace.duration&&window.blurTrace.nativeFilter"));
+            assertEquals("Full-duration blur keyframes", "true", f.eval("window.blurTrace.full"));
+            assertEquals("All six animated nodes share duration", "true", f.eval("window.blurTrace.duration"));
+            assertEquals("Native background filter preserved in both layers", "true", f.eval("window.blurTrace.nativeFilter"));
             assertEquals("\"crossfade\"", f.eval("window.blurTrace.bar"));
             assertEquals("false", f.eval("window.blurTrace.barEffect||window.blurTrace.hold"));
             f.await("!document.querySelector('[data-lyrion-cover-overlay],[data-lyrion-effect],[data-lyrion-visual-overlay],[data-lyrion-text-fade]')", "true");
-            assertEquals("true", f.eval("getComputedStyle(document.querySelector('.np-bgnd>div')).webkitFilter.indexOf('brightness(')>=0"));
+            assertEquals("true", f.eval("(function(){var css=getComputedStyle(document.querySelector('.np-bgnd>div'));"
+                    + "return (css.filter||'').indexOf('brightness(')>=0||(css.webkitFilter||'').indexOf('brightness(')>=0;})()"));
             // A metadata-only track change still leaves both artworks untouched.
-            f.eval("document.querySelector('#np-track-info .np-title').textContent='Same cover next track'");
-            f.await("!!document.querySelector('#np-track-info[data-lyrion-effect]')", "true");
-            assertEquals("false", f.eval("!!document.querySelector('img.np-cover[data-lyrion-effect],.np-bgnd>div[data-lyrion-effect],[data-lyrion-cover-overlay],[data-lyrion-visual-overlay=background]')"));
+            f.assertSameCoverFade("data-lyrion-effect", "Same cover next track");
         }
     }
 
@@ -568,10 +588,7 @@ public final class CoverTransitionSmokeTest {
                     "sync", "crossfade", "sync", 1500));
             f.await(READY, "true");
             f.await("window.__lyrionCoverTransition.coverMode", "\"sync\"");
-            f.eval("document.querySelector('#np-track-info .np-title').textContent='Same cover next track'");
-            f.await("!!document.querySelector('#np-track-info[data-lyrion-text-fade]')", "true");
-            assertEquals("false", f.eval(OVERLAY));
-            assertEquals("false", f.eval("document.querySelector('img.np-cover').hasAttribute('data-lyrion-effect')"));
+            f.assertSameCoverFade("data-lyrion-text-fade", "Same cover next track");
         }
     }
 

@@ -414,15 +414,8 @@ public final class MainActivity extends Activity {
         CheckBox backgroundCheckbox = displayCheckbox("Show background image",
                 prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
         add(content, backgroundCheckbox, 0, 6);
-        LinearLayout coverTransitionControls = new LinearLayout(this);
-        coverTransitionControls.setOrientation(LinearLayout.VERTICAL);
-        add(coverTransitionControls, label("Cover transition", 15, SUBTEXT, false), 3, 0);
-        Spinner coverTransitionSpinner = new Spinner(this);
-        coverTransitionSpinner.setTag("settings:cover_transition");
-        List<String> coverModes = new ArrayList<>();
-        for (String effect : CoverTransition.EFFECT_LABELS) coverModes.add(effect);
-        String[] coverModeKeys = CoverTransition.EFFECT_KEYS;
-        String[] coverModeHelp = {
+        LinearLayout coverTransitionControls = transitionSelector("Cover transition",
+                KEY_COVER_TRANSITION, coverTransitionMode(), 0, new String[] {
                 "Switches artwork halfway through the transition.",
                 "Fades out the old cover before fading in the new cover.",
                 "Smoothly blends outgoing and incoming cover artwork.",
@@ -432,37 +425,10 @@ public final class MainActivity extends Activity {
                 "Blurs the old cover and sharpens the new cover while fading. May be GPU-intensive on older devices.",
                 "Crossfades the covers while blurring the old cover and sharpening the new one. May cause slowdowns or crashes on some devices.",
                 "Reveals the new cover from left to right. Falls back to Fade out / in on older WebViews."
-        };
-        ArrayAdapter<String> coverAdapter = themedSpinnerAdapter(coverModes);
-        coverAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        coverTransitionSpinner.setAdapter(coverAdapter);
-        coverTransitionSpinner.setContentDescription("Cover transition");
-        int selectedCoverMode = 0;
-        String savedCoverMode = coverTransitionMode();
-        for (int i = 0; i < coverModeKeys.length; i++)
-            if (coverModeKeys[i].equals(savedCoverMode)) selectedCoverMode = i;
-        coverTransitionSpinner.setSelection(selectedCoverMode);
-        add(coverTransitionControls, framedControl(coverTransitionSpinner), 4, 8);
-        TextView coverHelp = label(coverModeHelp[selectedCoverMode], 14, SUBTEXT, false);
-        add(coverTransitionControls, coverHelp, 0, 0);
-        add(content, coverTransitionControls, 0, 18);
-        coverTransitionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                if (pos < 0 || pos >= coverModeKeys.length) return;
-                prefs.edit().putString(KEY_COVER_TRANSITION, coverModeKeys[pos]).apply();
-                coverHelp.setText(coverModeHelp[pos]);
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
-        LinearLayout backgroundTransitionControls = new LinearLayout(this);
-        backgroundTransitionControls.setOrientation(LinearLayout.VERTICAL);
-        add(backgroundTransitionControls, label("Background transition", 15, SUBTEXT, false), 3, 0);
-        Spinner backgroundTransitionSpinner = new Spinner(this);
-        backgroundTransitionSpinner.setTag("settings:background_transition");
-        List<String> backgroundModes = new ArrayList<>();
-        for (String effect : CoverTransition.EFFECT_LABELS) backgroundModes.add(effect);
-        String[] backgroundModeKeys = CoverTransition.EFFECT_KEYS;
-        String[] backgroundModeHelp = {
+        add(content, coverTransitionControls, 0, 18);
+        LinearLayout backgroundTransitionControls = transitionSelector("Background transition",
+                KEY_BACKGROUND_TRANSITION, backgroundTransitionMode(), 0, new String[] {
                 "Changes the background image halfway through the cover transition. Reduces GPU load and may improve stability on older devices.",
                 "Fades out the old background, switches the image, then fades in the new background.",
                 "Smoothly blends background images. May cause slowdowns or crashes on some devices.",
@@ -472,29 +438,10 @@ public final class MainActivity extends Activity {
                 "Adds blur during fade out and in. May be GPU-intensive on older devices.",
                 "Crossfades two background images with additional animated blur. May cause slowdowns or crashes on some devices.",
                 "Reveals the new background from left to right. Falls back to Fade out / in on older WebViews."
-        };
-        ArrayAdapter<String> backgroundAdapter = themedSpinnerAdapter(backgroundModes);
-        backgroundAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        backgroundTransitionSpinner.setAdapter(backgroundAdapter);
-        backgroundTransitionSpinner.setContentDescription("Background transition");
-        String savedBackgroundMode = backgroundTransitionMode();
-        int selectedBackgroundMode = 0;
-        for (int i = 0; i < backgroundModeKeys.length; i++)
-            if (backgroundModeKeys[i].equals(savedBackgroundMode)) selectedBackgroundMode = i;
-        backgroundTransitionSpinner.setSelection(selectedBackgroundMode);
-        add(backgroundTransitionControls, framedControl(backgroundTransitionSpinner), 4, 8);
-        TextView backgroundHelp = label(backgroundModeHelp[selectedBackgroundMode], 14, SUBTEXT, false);
-        add(backgroundTransitionControls, backgroundHelp, 0, 0);
+        });
         add(content, backgroundTransitionControls, 0, 18);
-        LinearLayout trackTransitionControls = new LinearLayout(this);
-        trackTransitionControls.setOrientation(LinearLayout.VERTICAL);
-        add(trackTransitionControls, label("Track text transition", 15, SUBTEXT, false), 3, 0);
-        Spinner textTransitionSpinner = new Spinner(this);
-        textTransitionSpinner.setTag("settings:track_text_transition");
-        List<String> textModes = new ArrayList<>();
-        for (String effect : CoverTransition.EFFECT_LABELS) textModes.add(effect);
-        String[] textModeKeys = CoverTransition.EFFECT_KEYS;
-        String[] textModeHelp = {
+        LinearLayout trackTransitionControls = transitionSelector("Track text transition",
+                KEY_TRACK_TEXT_TRANSITION, trackTextTransitionMode(), 10, new String[] {
                 "Switches track text halfway through the transition.",
                 "Fades out the previous track text before fading in the new text.",
                 "Smoothly blends outgoing and incoming track text.",
@@ -504,26 +451,6 @@ public final class MainActivity extends Activity {
                 "Blurs the old text while fading out, then sharpens the new text while fading in.",
                 "Crossfades the text while blurring the old text and sharpening the new one. May be GPU-intensive on older devices.",
                 "Reveals the new text from left to right. Falls back to Fade out / in on older WebViews."
-        };
-        ArrayAdapter<String> textAdapter = themedSpinnerAdapter(textModes);
-        textAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        textTransitionSpinner.setAdapter(textAdapter);
-        textTransitionSpinner.setContentDescription("Track text transition");
-        int selectedTextMode = 0;
-        String savedTextMode = trackTextTransitionMode();
-        for (int i = 0; i < textModeKeys.length; i++)
-            if (textModeKeys[i].equals(savedTextMode)) selectedTextMode = i;
-        textTransitionSpinner.setSelection(selectedTextMode);
-        add(trackTransitionControls, framedControl(textTransitionSpinner), 4, 8);
-        TextView textHelp = label(textModeHelp[selectedTextMode], 14, SUBTEXT, false);
-        add(trackTransitionControls, textHelp, 0, 10);
-        textTransitionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                if (pos < 0 || pos >= textModeKeys.length) return;
-                prefs.edit().putString(KEY_TRACK_TEXT_TRANSITION, textModeKeys[pos]).apply();
-                textHelp.setText(textModeHelp[pos]);
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
 
         add(trackTransitionControls, label("Transition duration", 15, SUBTEXT, false), 3, 0);
@@ -562,14 +489,6 @@ public final class MainActivity extends Activity {
             backgroundTransitionControls.setVisibility(applicable ? View.VISIBLE : View.GONE);
         };
         updateTransitionControls.run();
-        backgroundTransitionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                if (pos < 0 || pos >= backgroundModeKeys.length) return;
-                prefs.edit().putString(KEY_BACKGROUND_TRANSITION, backgroundModeKeys[pos]).apply();
-                backgroundHelp.setText(backgroundModeHelp[pos]);
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) { }
-        });
         animateCheckbox.setOnCheckedChangeListener((button, checked) -> {
             prefs.edit().putBoolean(KEY_ANIMATE_TRACK_CHANGES, checked).apply();
             updateTransitionControls.run();
@@ -716,6 +635,36 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
+    }
+
+    /** Shared settings UI; semantic group-specific help is supplied by the caller. */
+    private LinearLayout transitionSelector(String title, String key, String savedMode,
+            int helpBottomMargin, String[] help) {
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        add(controls, label(title, 15, SUBTEXT, false), 3, 0);
+        Spinner spinner = new Spinner(this);
+        spinner.setTag("settings:" + key);
+        spinner.setContentDescription(title);
+        List<String> labels = new ArrayList<>();
+        for (String effect : CoverTransition.EFFECT_LABELS) labels.add(effect);
+        spinner.setAdapter(themedSpinnerAdapter(labels));
+        int selected = 0;
+        for (int i = 0; i < CoverTransition.EFFECT_KEYS.length; i++)
+            if (CoverTransition.EFFECT_KEYS[i].equals(savedMode)) selected = i;
+        spinner.setSelection(selected);
+        add(controls, framedControl(spinner), 4, 8);
+        TextView description = label(help[selected], 14, SUBTEXT, false);
+        add(controls, description, 0, helpBottomMargin);
+        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos < 0 || pos >= CoverTransition.EFFECT_KEYS.length) return;
+                prefs.edit().putString(key, CoverTransition.EFFECT_KEYS[pos]).apply();
+                description.setText(help[pos]);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        return controls;
     }
 
     private void scheduleDisplayDiagnostics(long delayMs) {

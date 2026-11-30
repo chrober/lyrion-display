@@ -2,8 +2,9 @@
  * No Vue hooks, server preference changes or persistent client preferences.
  * Keep a detached snapshot of the last fully loaded foreground cover and its
  * matching track text/background. On the same Vue DOM update, hold the old
- * visual state until the new cover decodes; fade old text out and live new
- * text in together with both covers. Native rendering is unchanged between transitions. ES5-compatible.
+ * visual state until the new cover decodes; synchronize the independently
+ * chosen artwork and Track Text effects with the progress crossfade.
+ * Native rendering is unchanged between transitions. ES5-compatible.
  */
 (function () {
     'use strict';
@@ -485,8 +486,9 @@
     }
     function queueEffect(v,node,effect,role) {
         var css=getComputedStyle(node);
-        var transform=css.transform||css.webkitTransform||'none';
-        var filter=css.filter||css.webkitFilter||'none';
+        var transform=css.transform, filter=css.filter;
+        if(!transform||transform==='none')transform=css.webkitTransform||'none';
+        if(!filter||filter==='none')filter=css.webkitFilter||'none';
         // Frozen clones have important transform/filter declarations.
         // Only disposable clones may be edited; leave native styles intact.
         if(node.hasAttribute(VISUAL_OVERLAY)) {
@@ -664,8 +666,8 @@
         var transition='opacity '+duration+'ms ease-in-out';
         if(old)old.style.transition=coverEffect==='crossfade'?transition:'none';
         if(bg && backgroundEffect==='crossfade')bg.style.transition=transition;
-        // Track Text alone may use the first half for the outgoing fade.
-        // The progress bar remains a full-duration crossfade in both modes.
+        // Sequential Track Text uses the first half for its outgoing fade.
+        // Progress always uses the full duration, independent of all effects.
         var textTransition=advancedText()?'none':textEffect==='sequential'?'opacity '+(duration/2)+'ms ease-in-out':transition;
         v.text.style.transition=textTransition;
         for(var i=0;i<v.extras.length;i++){
