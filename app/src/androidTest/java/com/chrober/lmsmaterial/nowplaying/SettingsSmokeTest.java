@@ -24,6 +24,10 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ScrollView;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicInteger;
 import android.widget.TextView;
 
 /** API 22+ native UI tests, running on a clean emulator profile. */
@@ -206,6 +210,140 @@ public final class SettingsSmokeTest {
                 String configured = activity.getSharedPreferences(
                         "material_now_playing", Context.MODE_PRIVATE).getString("server", "");
                 assertEquals("", configured);
+            });
+        }
+    }
+
+    @Test public void settingsScrollPositionSurvivesNavigationWithinActivity() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            AtomicInteger saved = new AtomicInteger();
+            scenario.onActivity(activity -> {
+                ViewGroup root = activity.findViewById(android.R.id.content);
+                ScrollView scroll = (ScrollView) root.getChildAt(0);
+                assertTrue("Settings must have scrollable content", scroll.getChildAt(0).getHeight() > scroll.getHeight());
+                int y = (scroll.getChildAt(0).getHeight() - scroll.getHeight()) / 2;
+                scroll.scrollTo(0, y);
+                saved.set(scroll.getScrollY());
+                assertTrue(saved.get() > 0);
+                // Supply a local, unreachable endpoint. Enter the real display
+                // path and reopen Settings immediately, before asynchronous
+                // preflight can finish; no external LMS is required.
+                activity.getSharedPreferences("material_now_playing", Context.MODE_PRIVATE)
+                        .edit().putString("server", "http://127.0.0.1:1")
+                        .putString("player_id", "test-player").commit();
+                try {
+                    Method display = MainActivity.class.getDeclaredMethod("showDisplay");
+                    Method settings = MainActivity.class.getDeclaredMethod("showSettings", String.class);
+                    display.setAccessible(true);
+                    settings.setAccessible(true);
+                    display.invoke(activity);
+                    settings.invoke(activity, (String) null);
+                } catch (ReflectiveOperationException e) {
+                    throw new AssertionError("Could not exercise Settings navigation", e);
+                }
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> {
+                ViewGroup root = activity.findViewById(android.R.id.content);
+                ScrollView scroll = (ScrollView) root.getChildAt(0);
+                assertEquals("Reopening Settings restores the previous scroll offset",
+                        saved.get(), scroll.getScrollY());
+                android.content.SharedPreferences prefs = activity.getSharedPreferences(
+                        "material_now_playing", Context.MODE_PRIVATE);
+                assertFalse("Navigation state is not a persistent preference", prefs.contains("settings_scroll_y"));
+                prefs.edit().clear().commit();
+            });
+        }
+    }
+
+    @Test public void disablingAnimationsHidesAllTransitionSettings() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                View root = activity.findViewById(android.R.id.content);
+                android.widget.CheckBox animate = root.findViewWithTag("settings:animate_track_changes");
+                android.widget.CheckBox background = root.findViewWithTag("settings:show_background_image");
+                android.widget.Spinner coverMode = root.findViewWithTag("settings:cover_transition");
+                android.widget.Spinner bgMode = root.findViewWithTag("settings:background_transition");
+                android.widget.Spinner textMode = root.findViewWithTag("settings:track_text_transition");
+                android.widget.Spinner duration = root.findViewWithTag("settings:transition_duration");
+                assertTrue(animate.isChecked());
+                assertTrue(background.isChecked());
+                assertSame(background.getParent(), animate.getParent());
+                ViewGroup appearance = (ViewGroup) background.getParent();
+                assertTrue("Background toggle precedes animation toggle",
+                        appearance.indexOfChild(background) < appearance.indexOfChild(animate));
+                assertTrue(bgMode.isShown());
+                assertTrue(bgMode.isEnabled());
+                assertTrue(textMode.isShown());
+                assertTrue(duration.isShown());
+                assertTrue(coverMode.isShown());
+                assertEquals("Crossfade", coverMode.getSelectedItem());
+                assertEquals(9, coverMode.getCount());
+                assertEquals(bgMode.getCount(), coverMode.getCount());
+                assertEquals(textMode.getCount(), coverMode.getCount());
+                for (int i = 0; i < coverMode.getCount(); i++) {
+                    assertEquals(coverMode.getItemAtPosition(i), bgMode.getItemAtPosition(i));
+                    assertEquals(coverMode.getItemAtPosition(i), textMode.getItemAtPosition(i));
+                }
+                assertEquals("Blur & crossfade", coverMode.getItemAtPosition(7));
+                coverMode.setSelection(7);
+                int coverSelection = coverMode.getSelectedItemPosition();
+                int bgSelection = bgMode.getSelectedItemPosition();
+                int textSelection = textMode.getSelectedItemPosition();
+                int durationSelection = duration.getSelectedItemPosition();
+                animate.performClick();
+                assertFalse(coverMode.isShown());
+                assertFalse(bgMode.isShown());
+                assertFalse(textMode.isShown());
+                assertFalse(duration.isShown());
+                assertFalse(findText(root, "Cover transition").isShown());
+                assertFalse(findText(root, "Background transition").isShown());
+                assertFalse(findText(root, "Track text transition").isShown());
+                assertFalse(findText(root, "Transition duration").isShown());
+                assertTrue(background.isShown());
+                assertTrue(background.isChecked());
+                background.performClick();
+                assertFalse(coverMode.isShown());
+                assertFalse(bgMode.isShown());
+                assertFalse(textMode.isShown());
+                assertFalse(duration.isShown());
+                animate.performClick();
+                assertFalse(bgMode.isShown());
+                assertFalse(findText(root, "Background transition").isShown());
+                assertTrue(coverMode.isShown());
+                assertTrue(textMode.isShown());
+                assertTrue(duration.isShown());
+                background.performClick();
+                assertTrue(bgMode.isShown());
+                assertTrue(bgMode.isEnabled());
+                assertEquals(1f, ((View) bgMode.getParent().getParent()).getAlpha(), 0f);
+                background.performClick();
+                assertFalse(bgMode.isShown());
+                assertTrue(coverMode.isShown());
+                assertTrue(textMode.isShown());
+                assertTrue(duration.isShown());
+                background.performClick();
+                assertTrue(bgMode.isShown());
+                assertTrue(bgMode.isEnabled());
+                assertEquals(coverSelection, coverMode.getSelectedItemPosition());
+                assertEquals(bgSelection, bgMode.getSelectedItemPosition());
+                assertEquals(textSelection, textMode.getSelectedItemPosition());
+                assertEquals(durationSelection, duration.getSelectedItemPosition());
+            });
+        }
+    }
+
+    @Test public void obsoleteResolutionPreferenceIsRemovedOnUpgrade() {
+        ApplicationProvider.getApplicationContext()
+                .getSharedPreferences("material_now_playing", Context.MODE_PRIVATE)
+                .edit().putString("display_resolution", "1920x1080").commit();
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                View root = activity.findViewById(android.R.id.content);
+                assertNull(root.findViewWithTag("settings:display_resolution"));
+                assertNull(findText(root, "Display resolution"));
+                assertFalse(activity.getSharedPreferences("material_now_playing", Context.MODE_PRIVATE)
+                        .contains("display_resolution"));
             });
         }
     }

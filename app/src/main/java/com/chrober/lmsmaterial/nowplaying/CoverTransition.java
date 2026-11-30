@@ -13,9 +13,34 @@ import java.nio.charset.StandardCharsets;
 final class CoverTransition {
     private CoverTransition() { }
 
+    static final int DEFAULT_DURATION_MS = 1500;
+    static final int[] DURATIONS_MS = {500, 750, 1000, 1500, 2000, 2500, 3000};
+
+    static final String[] EFFECT_KEYS = {"sync", "sequential", "crossfade", "soft", "slide", "scale", "blur", "blur-crossfade", "wipe"};
+    static final String[] EFFECT_LABELS = {"Standard", "Fade out / in", "Crossfade", "Soft crossfade",
+            "Slide & fade", "Scale & fade", "Blur & fade", "Blur & crossfade", "Wipe"};
+
+    private static String normalizeEffect(String mode, String fallback) {
+        for (String allowed : EFFECT_KEYS) if (allowed.equals(mode)) return allowed;
+        return fallback;
+    }
+
+    static String normalizeTextMode(String mode) {
+        return normalizeEffect(mode, "crossfade");
+    }
+
+    static String normalizeCoverMode(String mode) {
+        return normalizeEffect(mode, "crossfade");
+    }
+
+    static int normalizeDuration(int duration) {
+        for (int allowed : DURATIONS_MS) if (duration == allowed) return duration;
+        return DEFAULT_DURATION_MS;
+    }
+
     static String normalizeMode(String mode) {
         // Removed experimental modes and unknown values use sync.
-        return "crossfade".equals(mode) ? mode : "sync";
+        return normalizeEffect(mode, "sync");
     }
 
     static String javascript(Context context) throws IOException {
@@ -23,6 +48,14 @@ final class CoverTransition {
     }
 
     static String javascript(Context context, String mode) throws IOException {
+        return javascript(context, mode, "crossfade", DEFAULT_DURATION_MS);
+    }
+
+    static String javascript(Context context, String mode, String textMode, int duration) throws IOException {
+        return javascript(context, mode, textMode, "crossfade", duration);
+    }
+
+    static String javascript(Context context, String mode, String textMode, String coverMode, int duration) throws IOException {
         try (InputStream input = context.getAssets().open("cover-transition.js");
                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[4096];
@@ -30,7 +63,10 @@ final class CoverTransition {
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
             // Mode is normalized to a fixed allowlist before injection.
             return new String(output.toByteArray(), StandardCharsets.UTF_8)
-                    .replace("/*__BACKGROUND_MODE__*/'sync'", "'" + normalizeMode(mode) + "'");
+                    .replace("/*__BACKGROUND_MODE__*/'sync'", "'" + normalizeMode(mode) + "'")
+                    .replace("/*__TRACK_TEXT_MODE__*/'crossfade'", "'" + normalizeTextMode(textMode) + "'")
+                    .replace("/*__COVER_MODE__*/'crossfade'", "'" + normalizeCoverMode(coverMode) + "'")
+                    .replace("/*__TRANSITION_DURATION__*/1500", Integer.toString(normalizeDuration(duration)));
         }
     }
 
@@ -40,9 +76,9 @@ final class CoverTransition {
                 + "return 'disabled';})()";
     }
 
-    static void configure(Context context, WebView view, String mode, boolean enabled) {
+    static void configure(Context context, WebView view, String mode, String textMode, String coverMode, int duration, boolean enabled) {
         try {
-            view.evaluateJavascript(enabled ? javascript(context, mode) : disableJavascript(), raw -> {
+            view.evaluateJavascript(enabled ? javascript(context, mode, textMode, coverMode, duration) : disableJavascript(), raw -> {
                 // Do not log arbitrary WebView content, URLs or player information.
                 if (raw != null && raw.matches("\\\"(active|checking|disabled|unsupported-mode|unsupported-version|unsupported-webview|unsupported-dom|render-fallback|snapshot-unavailable|decode-fallback|load-timeout|changed-layout|page-hidden)\\\""))
                     Log.i("LyrionCoverTransition", "state=" + raw);

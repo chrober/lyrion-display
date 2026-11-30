@@ -1,0 +1,9 @@
+# Repository instructions
+
+**Track Text** / **track-related text** / **track-bezogener Text** / **Track-Texte**: title (including track number), artist, album, technical track information, playlist position, elapsed playback time, total or remaining playback time. The native track-info container may include its inline rating; keep it with that container.
+
+Track Text excludes the progress bar (track, fill and buffer), cover artwork, background artwork, clock and player name. Use the semantic `getTrackTextNodes(parts)` group in `app/src/main/assets/cover-transition.js`. The progress bar always uses its original full-duration opacity crossfade; never apply other effects to it. All groups share one duration and timeline. Unchanged cover URLs never animate either artwork.
+
+All three independently persisted effect selectors expose the same choices: Standard, Fade out / in, Crossfade, Soft crossfade, Slide & fade, Scale & fade, Blur & fade, Blur & crossfade, Wipe. Defaults: Crossfade for foreground cover and Track Text, Standard for background. Standard switches at the midpoint. The outgoing foreground snapshot remains bounded even for Standard. Scale & fade shrinks outgoing content and grows incoming content from the same smaller size; never start enlarged. Blur & fade is sequential; Blur & crossfade animates both opacity and up to 5 px additional blur throughout the duration. Preserve native filters/transforms; use the single-layer midpoint background switch where possible. Experimental GPU effects require physical testing.
+
+Preserve live native playback updates, the exact Material Skin allowlist, legacy WebView support, fail-closed cleanup, and the same-cover exception. See [Track transition compatibility and implementation](docs/TRACK_TRANSITIONS.md). Add regression coverage when changing any of these contracts.

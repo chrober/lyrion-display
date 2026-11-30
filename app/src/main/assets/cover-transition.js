@@ -2,27 +2,42 @@
  * No Vue hooks, server preference changes or persistent client preferences.
  * Keep a detached snapshot of the last fully loaded foreground cover and its
  * matching track text/background. On the same Vue DOM update, hold the old
- * visual state until the new cover decodes; fade old text out and live new
- * text in together with both covers. Native rendering is unchanged between transitions. ES5-compatible.
+ * visual state until the new cover decodes; synchronize the independently
+ * chosen artwork and Track Text effects with the progress crossfade.
+ * Native rendering is unchanged between transitions. ES5-compatible.
  */
 (function () {
     'use strict';
-    var requestedMode=/*__BACKGROUND_MODE__*/'sync';
-    if (window.__lyrionCoverTransition) {
-        if(typeof window.__lyrionCoverTransition.setMode==='function')
-            window.__lyrionCoverTransition.setMode(requestedMode);
-        return window.__lyrionCoverTransition.status;
+    var mode=/*__BACKGROUND_MODE__*/'sync';
+    var textMode=/*__TRACK_TEXT_MODE__*/'crossfade';
+    var coverMode=/*__COVER_MODE__*/'crossfade';
+    var duration=/*__TRANSITION_DURATION__*/1500;
+    // Chromium 39 has no inset() clip-path. Keep the requested preference
+    // but fall back to a safe opacity-only effect on unsupported engines.
+    function supportedEffect(effect) {
+        if(effect==='wipe' && !(window.CSS && CSS.supports &&
+            (CSS.supports('clip-path','inset(0 0 0 0)') ||
+             CSS.supports('-webkit-clip-path','inset(0 0 0 0)'))))return 'sequential';
+        return effect;
     }
-    var mode=requestedMode;
-    var state = window.__lyrionCoverTransition = {status: 'checking', ready: false, backgroundMode:mode};
-    state.setMode=function(next){
-        if(next!=='crossfade' && next!=='sync')return;
-        if(next===mode)return;
-        mode=next;state.backgroundMode=next;
-        // A reused WebView receives the new preference without navigation.
-        // Cancel all old mode work before taking the next native snapshot.
-        if(!stopped && app)sync(true);
-    };
+    var backgroundEffect=supportedEffect(mode), textEffect=supportedEffect(textMode),
+        coverEffect=supportedEffect(coverMode);
+    function pairedBackground() {
+        return backgroundEffect==='crossfade'||backgroundEffect==='soft'||
+            backgroundEffect==='blur-crossfade'||backgroundEffect==='wipe';
+    }
+    var existing=window.__lyrionCoverTransition;
+    if(existing) {
+        if(existing.backgroundMode===mode && existing.trackTextMode===textMode &&
+            existing.coverMode===coverMode && existing.duration===duration)return existing.status;
+        // A reused document receives new preferences atomically. Remove all
+        // old timers, masks and styles before installing the new timeline.
+        if(typeof existing.stop!=='function')return existing.status;
+        existing.stop();
+    }
+    var state = window.__lyrionCoverTransition = {status:'checking',ready:false,
+        backgroundMode:mode,trackTextMode:textMode,coverMode:coverMode,duration:duration,
+        effectiveBackgroundMode:backgroundEffect,effectiveTrackTextMode:textEffect,effectiveCoverMode:coverEffect};
     // Explicit user opt-out restores native rendering, including a reused
     // document. Re-enabling creates a fresh adapter with normal validation.
     state.stop=function(){
@@ -34,8 +49,8 @@
     var serial = 0, stopped = false;
     var WAIT = 'data-lyrion-cover-wait', OVERLAY = 'data-lyrion-cover-overlay';
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
-    var TEXT_FADE = 'data-lyrion-text-fade';
-    var duration = 1500, loadLimit = 8000;
+    var TEXT_FADE = 'data-lyrion-text-fade', EFFECT='data-lyrion-effect';
+    var loadLimit = 8000;
     var BG_HOLD='data-lyrion-bg-hold', bgRule, bgTimer, bgHold=null;
 
     function report(status) {
@@ -158,6 +173,7 @@
     function markClone(node,kind) {
         node.removeAttribute(VISUAL_WAIT);
         node.removeAttribute(TEXT_FADE);
+        node.removeAttribute(EFFECT);
         node.setAttribute(VISUAL_OVERLAY,kind);
         node.setAttribute('aria-hidden','true');
         node.style.pointerEvents='none';
@@ -281,8 +297,15 @@
         }
         return snapshot;
     }
+    // Track Text: title (including track number), artist, album, technical
+    // information, playlist position, elapsed and total/remaining time.
+    // Excludes progress bar/fill/buffer, both artworks, clock and player name.
+    // The verified native track-info container may include its inline rating.
+    function getTrackTextNodes(parts) {
+        return [parts.track].concat(parts.extra);
+    }
     function visualNodes(parts) {
-        var nodes=[parts.track].concat(parts.extra);
+        var nodes=getTrackTextNodes(parts);
         if(parts.progress)nodes.push(parts.progress);
         return nodes;
     }
@@ -336,7 +359,7 @@
         text.style.setProperty('box-sizing','border-box','important');
         freezeTextLayout(t,text,r);
         var bg=null, bcss=getComputedStyle(parts.bg);
-        if (mode==='crossfade' && parts.bg.classList.contains('np-bgnd-cover') &&
+        if (pairedBackground() && parts.bg.classList.contains('np-bgnd-cover') &&
             bcss.backgroundImage!=='none' && getComputedStyle(parts.bgParent).display!=='none') {
             bg=markClone(parts.bg.cloneNode(false),'background');
             stripIds(bg);
@@ -357,7 +380,7 @@
         var progress=captureProgress(parts.progress);
         if(progress)extras.push(progress);
         return {parts:parts,text:text,bg:bg,bgImage:parts.bg.style.backgroundImage,extras:extras,masked:[],fading:[],
-            identity:trackIdentity(parts),artworkHeld:false,
+            identity:trackIdentity(parts),artworkHeld:false,effects:[],effectCss:'',effectStyle:null,
             scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
     }
     function absoluteUrl(url) {
@@ -408,6 +431,92 @@
             node.setAttribute(VISUAL_WAIT,'');
         }
     }
+    // Advanced effects use temporary, scoped CSS keyframes. Native inline
+    // styles and Vue state are never modified. Preserve any pre-existing
+    // transform/filter when adding movement or blur to a background.
+    function effectFrames(effect,role,baseTransform,baseFilter) {
+        var incoming=role==='incoming', outgoing=role==='outgoing';
+        var normal='opacity:1;', hidden='opacity:0;';
+        function transform(value) {
+            var t=(baseTransform==='none'?'':baseTransform+' ')+value;
+            return '-webkit-transform:'+t+';transform:'+t+';';
+        }
+        function filter(value) {
+            var f=(baseFilter==='none'?'':baseFilter+' ')+value;
+            return '-webkit-filter:'+f+';filter:'+f+';';
+        }
+        function clip(value) {
+            return '-webkit-clip-path:inset('+value+');clip-path:inset('+value+');';
+        }
+        if(effect==='sync')return incoming?
+            '0%,49.999%{opacity:0;}50%,100%{opacity:1;}':
+            '0%,49.999%{opacity:1;}50%,100%{opacity:0;}';
+        if(effect==='soft')return incoming?
+            '0%,35%{opacity:0;}100%{opacity:1;}':
+            '0%{opacity:1;}65%,100%{opacity:0;}';
+        if(effect==='wipe')return incoming?
+            '0%{'+clip('0 100% 0 0')+'}100%{'+clip('0 0 0 0')+'}':
+            '0%{'+clip('0 0 0 0')+'}100%{'+clip('0 0 0 100%')+'}';
+        var base='',out='',next='';
+        if(effect==='slide') {
+            base=transform('translateY(0px)');
+            out=transform('translateY(-12px)');
+            next=transform('translateY(12px)');
+        } else if(effect==='scale') {
+            base=transform('scale(1)');
+            // Shrink the old content and grow the new content from the
+            // same smaller size; never zoom in from an enlarged image.
+            out=next=transform('scale(0.955)');
+        } else if(effect==='blur'||effect==='blur-crossfade') {
+            base=filter('blur(0px)');
+            out=next=filter('blur(5px)');
+        }
+        // Both filtered layers animate for the entire timeline, unlike
+        // sequential Blur & fade. Keep their existing filter chain.
+        if(effect==='blur-crossfade')return incoming?
+            '0%{'+hidden+next+'}100%{'+normal+base+'}':
+            '0%{'+normal+base+'}100%{'+hidden+out+'}';
+        if(!incoming&&!outgoing) {
+            // Single native background: fade out, switch URL at midpoint,
+            // then fade in. No additional filtered background layer.
+            return '0%{'+normal+base+'}49.999%{'+hidden+out+'}50%{'+hidden+next+'}100%{'+normal+base+'}';
+        }
+        return incoming?'0%,50%{'+hidden+next+'}100%{'+normal+base+'}':
+            '0%{'+normal+base+'}50%,100%{'+hidden+out+'}';
+    }
+    function queueEffect(v,node,effect,role) {
+        var css=getComputedStyle(node);
+        var transform=css.transform, filter=css.filter;
+        if(!transform||transform==='none')transform=css.webkitTransform||'none';
+        if(!filter||filter==='none')filter=css.webkitFilter||'none';
+        // Frozen clones have important transform/filter declarations.
+        // Only disposable clones may be edited; leave native styles intact.
+        if(node.hasAttribute(VISUAL_OVERLAY)) {
+            if(effect==='slide'||effect==='scale'){
+                node.style.removeProperty('transform');
+                node.style.removeProperty('-webkit-transform');
+            }
+            if(effect==='blur'||effect==='blur-crossfade'){
+                node.style.removeProperty('filter');
+                node.style.removeProperty('-webkit-filter');
+            }
+        }
+        var id='lyrionEffect'+serial+'_'+v.effects.length;
+        var frames=effectFrames(effect,role,transform,filter);
+        var timing=effect==='sync'?'steps(1,end)':'ease-in-out';
+        var animation=id+' '+duration+'ms '+timing+' both!important;';
+        v.effects.push(node);
+        v.effectCss+='@-webkit-keyframes '+id+'{'+frames+'}@keyframes '+id+'{'+frames+'}'+
+            '['+EFFECT+'="'+id+'"]{-webkit-animation:'+animation+'animation:'+animation+'}';
+        node.setAttribute(EFFECT,id);
+    }
+    function startEffects(v) {
+        if(!v.effectCss)return;
+        v.effectStyle=document.createElement('style');
+        v.effectStyle.textContent=v.effectCss;
+        document.head.appendChild(v.effectStyle);
+    }
+    function advancedText() { return textEffect!=='crossfade'&&textEffect!=='sequential'; }
     function startTextFade(v,parts) {
         // Fade the live native incoming text rather than a second frozen
         // clone: elapsed/remaining time must continue updating during fade.
@@ -416,13 +525,21 @@
         for(var i=0;i<nodes.length;i++){
             var node=nodes[i];
             v.fading.push(node);
-            node.setAttribute(TEXT_FADE,'');
+            var effect=node===parts.progress?'crossfade':textEffect;
+            if(node!==parts.progress && advancedText())queueEffect(v,node,effect,'incoming');
+            node.setAttribute(TEXT_FADE,effect);
         }
         for(var j=0;j<v.masked.length;j++)v.masked[j].removeAttribute(VISUAL_WAIT);
         v.masked=[];
         if(v.artworkHeld)v.parts.bg.removeAttribute(VISUAL_WAIT);
-        v.text.style.opacity='0';
-        for(var k=0;k<v.extras.length;k++)v.extras[k].clone.style.opacity='0';
+        if(advancedText())queueEffect(v,v.text,textEffect,'outgoing');
+        else v.text.style.opacity='0';
+        for(var k=0;k<v.extras.length;k++){
+            var clone=v.extras[k].clone;
+            if(advancedText()&&clone.getAttribute(VISUAL_OVERLAY)!=='progress')
+                queueEffect(v,clone,textEffect,'outgoing');
+            else clone.style.opacity='0';
+        }
     }
     function clearVisualOverlay() {
         if (!visualOverlay) return;
@@ -430,6 +547,8 @@
         for(var i=0;i<v.masked.length;i++)v.masked[i].removeAttribute(VISUAL_WAIT);
         for(var j=0;j<v.fading.length;j++)v.fading[j].removeAttribute(TEXT_FADE);
         if(v.artworkHeld)v.parts.bg.removeAttribute(VISUAL_WAIT);
+        for(var e=0;e<v.effects.length;e++)v.effects[e].removeAttribute(EFFECT);
+        if(v.effectStyle&&v.effectStyle.parentNode)v.effectStyle.parentNode.removeChild(v.effectStyle);
         if(v.text.parentNode)v.text.parentNode.removeChild(v.text);
         for(var k=0;k<v.extras.length;k++){
             var clone=v.extras[k].clone;
@@ -462,8 +581,9 @@
             v.bg.style.opacity='1';
             parts.bgParent.appendChild(v.bg);
         }
-        if(mode==='crossfade')parts.bg.setAttribute(VISUAL_WAIT,'');
-        else if(mode==='sync')holdBackground(v,parts,img);
+        if(pairedBackground()){
+            if(v.bg)parts.bg.setAttribute(VISUAL_WAIT,'');
+        } else holdBackground(v,parts,img);
         return true;
     }
     function geometry(img) {
@@ -481,7 +601,9 @@
         // Material's intentionally dimmed placeholders/overlays keep their
         // native behavior; also decline unusual/invisible layouts.
         return g.width>0 && g.height>0 && !img.classList.contains('np-trans') &&
-            !img.classList.contains('np-cover-dim') && getComputedStyle(img).opacity === '1' &&
+            !img.classList.contains('np-cover-dim') &&
+            (getComputedStyle(img).opacity === '1' || (visualOverlay &&
+                visualOverlay.effects.indexOf(img)>=0 && img.hasAttribute(EFFECT))) &&
             !img.parentNode.querySelector('.np-emblem, .np-skip');
     }
     function snapshot(img, url) {
@@ -491,6 +613,8 @@
         var scale = Math.min(window.devicePixelRatio || 1, 1024/Math.max(g.width,g.height));
         c.width = Math.max(1, Math.round(g.width*scale));
         c.height = Math.max(1, Math.round(g.height*scale));
+        state.snapshotWidth=c.width;
+        state.snapshotHeight=c.height;
         var ctx = c.getContext('2d');
         if (!ctx) return null;
         var fit = Math.min(c.width/img.naturalWidth,c.height/img.naturalHeight);
@@ -540,22 +664,48 @@
         // URL or opacity is changed when the cover stays the same.
         var bg=v.artworkHeld?v.bg:null;
         var transition='opacity '+duration+'ms ease-in-out';
-        if(old)old.style.transition=transition;
-        if(bg)bg.style.transition=transition;
-        v.text.style.transition=transition;
-        for(var i=0;i<v.extras.length;i++)v.extras[i].clone.style.transition=transition;
+        if(old)old.style.transition=coverEffect==='crossfade'?transition:'none';
+        if(bg && backgroundEffect==='crossfade')bg.style.transition=transition;
+        // Sequential Track Text uses the first half for its outgoing fade.
+        // Progress always uses the full duration, independent of all effects.
+        var textTransition=advancedText()?'none':textEffect==='sequential'?'opacity '+(duration/2)+'ms ease-in-out':transition;
+        v.text.style.transition=textTransition;
+        for(var i=0;i<v.extras.length;i++){
+            var clone=v.extras[i].clone;
+            clone.style.transition=clone.getAttribute(VISUAL_OVERLAY)==='progress'?transition:textTransition;
+        }
         frame=requestAnimationFrame(function(){
             frame=undefined;
             if(visualOverlay!==v || stopped)return;
             try {
-                if(waitingImage)waitingImage.removeAttribute(WAIT);
+                var incomingCover=waitingImage;
+                if(incomingCover)incomingCover.removeAttribute(WAIT);
                 waitingImage=null;
                 var parts=visualParts();
                 if(!parts){disable('unsupported-dom');return;}
                 startTextFade(v,parts);
-                if(v.artworkHeld && mode==='sync')beginBackgroundSwitch(parts);
-                if(old)old.style.opacity='0';
-                if(bg)bg.style.opacity='0';
+                if(v.artworkHeld){
+                    if(bg && backgroundEffect==='crossfade')bg.style.opacity='0';
+                    else if(bg){
+                        queueEffect(v,bg,backgroundEffect,'outgoing');
+                        queueEffect(v,parts.bg,backgroundEffect,'incoming');
+                    } else if(bgHold){
+                        if(backgroundEffect!=='sync')
+                            queueEffect(v,parts.bg,backgroundEffect,'single');
+                        beginBackgroundSwitch(parts);
+                    }
+                }
+                if(old && coverEffect!=='crossfade'){
+                    if(!incomingCover || incomingCover!==getImage()){
+                        disable('changed-layout');return;
+                    }
+                    // Use the existing bounded outgoing snapshot and live
+                    // incoming image. Shared CSS keyframes, no extra canvas.
+                    queueEffect(v,old,coverEffect,'outgoing');
+                    queueEffect(v,incomingCover,coverEffect,'incoming');
+                }
+                startEffects(v);
+                if(old && coverEffect==='crossfade')old.style.opacity='0';
                 clearTimeout(fadeTimer);
                 fadeTimer=setTimeout(function(){if(visualOverlay===v)removeOverlay();},duration+100);
             } catch(e) { disable('render-fallback'); }
@@ -625,6 +775,16 @@
                 // and progress. Ordinary time/buffer updates just refresh
                 // the detached snapshot, including during a live fade.
                 if (previous && previous.url===url && !waitingImage) {
+                    // Do not freeze an animated transform/clip as the next
+                    // native snapshot. On a rapid skip, restore layout first.
+                    if(visualOverlay && visualOverlay.fading.length &&
+                        (advancedText() || (visualOverlay.artworkHeld &&
+                            (coverEffect!=='crossfade' || (backgroundEffect!=='sync' && backgroundEffect!=='crossfade'))))){
+                        var currentParts=visualParts();
+                        if(!currentParts){disable('unsupported-dom');return;}
+                        if(!changedTrack(previous.visual.identity,trackIdentity(currentParts)))return;
+                        removeOverlay();
+                    }
                     var visual=captureVisual();
                     if(!visual){disable('unsupported-dom');return;}
                     if(changedTrack(previous.visual.identity,visual.identity))
@@ -634,6 +794,12 @@
                 return;
             }
             cancelPending(); removeOverlay();
+            // The live cover may have been scaled/faded by our own effect;
+            // validate its native geometry and opacity only after cleanup.
+            if(!normal(next)){
+                previous=null;image=null;parent=p;source=null;state.ready=false;
+                return;
+            }
             if (force || (previous && !sameGeometry(previous.geometry,geometry(next)))) previous=null;
             state.ready=false;
             image=next; parent=p; source=url;
@@ -695,8 +861,12 @@
                 // and animation; keep the standard form for newer engines.
                 '@-webkit-keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
                 '@keyframes lyrionIncomingText{from{opacity:0;}to{opacity:1;}}'+
-                '['+TEXT_FADE+']{-webkit-animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;'+
-                'animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}';
+                '@-webkit-keyframes lyrionIncomingSequentialText{0%,50%{opacity:0;}100%{opacity:1;}}'+
+                '@keyframes lyrionIncomingSequentialText{0%,50%{opacity:0;}100%{opacity:1;}}'+
+                '['+TEXT_FADE+'="crossfade"]{-webkit-animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;'+
+                'animation:lyrionIncomingText '+duration+'ms ease-in-out both!important;}'+
+                '['+TEXT_FADE+'="sequential"]{-webkit-animation:lyrionIncomingSequentialText '+duration+'ms ease-in-out both!important;'+
+                'animation:lyrionIncomingSequentialText '+duration+'ms ease-in-out both!important;}';
             document.head.appendChild(style);
             try{bgRule=style.sheet.cssRules[0].style;}catch(e){bgRule=null;}
             observer=new MutationObserver(function(records){if(relevant(records))sync(false);});

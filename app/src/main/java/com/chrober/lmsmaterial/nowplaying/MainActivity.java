@@ -10,6 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
@@ -30,6 +31,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
@@ -62,6 +64,7 @@ public final class MainActivity extends Activity {
     private static final String KEY_SERVER = "server";
     private static final String KEY_PLAYER = "player_id";
     private static final String KEY_KEEP_AWAKE = "keep_awake";
+    private static final String DISPLAY_LOG_TAG = "LyrionDisplayMode";
     private static final String KEY_SHOW_PROGRESS = "show_progress";
     private static final String KEY_SHOW_TECH_INFO = "show_technical_info";
     private static final String KEY_SHOW_QUEUE_POSITION = "show_queue_position";
@@ -69,7 +72,10 @@ public final class MainActivity extends Activity {
     private static final String KEY_SHOW_PLAYER_NAME = "show_player_name";
     private static final String KEY_SHOW_TRACK_NUMBER = "show_track_number";
     private static final String KEY_SHOW_BACKGROUND_IMAGE = "show_background_image";
+    private static final String KEY_COVER_TRANSITION = "cover_transition";
     private static final String KEY_BACKGROUND_TRANSITION = "background_transition";
+    private static final String KEY_TRACK_TEXT_TRANSITION = "track_text_transition";
+    private static final String KEY_TRANSITION_DURATION = "transition_duration_ms";
     private static final String KEY_ANIMATE_TRACK_CHANGES = "animate_track_changes";
     private static final String KEY_SHOW_ARTIST_CONTEXT = "show_artist_context";
     private static final String KEY_THEME = "material_theme";
@@ -99,6 +105,17 @@ public final class MainActivity extends Activity {
     private boolean displayVisible;
     private boolean resumed;
     private boolean supportsAwake;
+    private DisplayManager displayManager;
+    private boolean displayListenerRegistered;
+    private final Runnable displayDiagnostics = this::logDisplayDiagnostics;
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) { }
+        @Override public void onDisplayRemoved(int id) { }
+        @Override public void onDisplayChanged(int id) {
+            if (resumed && DisplayDiagnostics.display(MainActivity.this).getDisplayId() == id)
+                scheduleDisplayDiagnostics(500);
+        }
+    };
     private int requestSerial;
     private String activeUrl;
     private WebView browser;
@@ -136,6 +153,10 @@ public final class MainActivity extends Activity {
     private String draftServer;
     private String draftPlayerId;
     private int draftScrollY;
+    // In-memory navigation state only; a new Activity session starts at the top.
+    private int settingsSessionScrollY;
+    private String settingsSessionFocus;
+    private boolean settingsSessionPositionSaved;
     private int focusAfterAppearanceChange = -1;
 
     @Override protected void onCreate(Bundle state) {
@@ -151,14 +172,16 @@ public final class MainActivity extends Activity {
         }
         // Remove obsolete experimental preferences during in-place upgrades.
         if (prefs.contains("experimental_offscreen_preraster")
-                || prefs.contains("experimental_early_now_playing")) {
+                || prefs.contains("experimental_early_now_playing")
+                || prefs.contains("display_resolution")) {
             prefs.edit().remove("experimental_offscreen_preraster")
-                    .remove("experimental_early_now_playing").apply();
+                    .remove("experimental_early_now_playing")
+                    .remove("display_resolution").apply();
         }
         resolveThemePalette();
-        DisplayManager manager = (DisplayManager) getSystemService(DISPLAY_SERVICE);
-        supportsAwake = getWindow() != null && manager != null
-                && manager.getDisplays().length != 0;
+        displayManager = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+        supportsAwake = getWindow() != null && displayManager != null
+                && displayManager.getDisplays().length != 0;
         if (!acceptUrlOverride(getIntent())) {
             if (configured()) showDisplay(); else showSettings(null);
         }
@@ -194,10 +217,20 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         updateWakeFlag();
+        if (displayManager != null && !displayListenerRegistered) {
+            displayManager.registerDisplayListener(displayListener, handler);
+            displayListenerRegistered = true;
+        }
+        if (displayVisible) scheduleDisplayDiagnostics(2500);
     }
 
     @Override protected void onPause() {
         resumed = false;
+        if (displayListenerRegistered) {
+            displayManager.unregisterDisplayListener(displayListener);
+            displayListenerRegistered = false;
+        }
+        handler.removeCallbacks(displayDiagnostics);
         updateWakeFlag();
         super.onPause();
     }
@@ -305,8 +338,10 @@ public final class MainActivity extends Activity {
         content.addView(label("LYRION SERVER", 15, ACCENT, true));
         serverInput = input(draftServer != null ? draftServer : prefs.getString(KEY_SERVER, ""),
                 "192.168.1.30:9000 or https://lyrion.local");
+        serverInput.setTag("settings:server");
         add(content, framedControl(serverInput), 5, 6);
         Button discoveryButton = button("Find Lyrion servers");
+        discoveryButton.setTag("settings:find_servers");
         add(content, discoveryButton, 0, 20);
         discoveryButton.setOnClickListener(v -> {
             discoveryButton.setEnabled(false);
@@ -337,25 +372,30 @@ public final class MainActivity extends Activity {
 
         content.addView(label("PLAYER", 15, ACCENT, true));
         playerSpinner = new Spinner(this);
+        playerSpinner.setTag("settings:player");
         add(content, framedControl(playerSpinner), 8, 6);
         playerStatus = label("Choose a server to see its players.", 15, SUBTEXT, false);
         add(content, playerStatus, 0, 8);
         Button refreshButton = button("Refresh player list");
+        refreshButton.setTag("settings:refresh_players");
         add(content, refreshButton, 0, 20);
         refreshButton.setOnClickListener(v -> loadPlayers());
 
         content.addView(label("APPEARANCE", 15, ACCENT, true));
         add(content, label("Theme", 15, SUBTEXT, false), 8, 0);
         themeSpinner = new Spinner(this);
+        themeSpinner.setTag("settings:theme");
         add(content, framedControl(themeSpinner), 4, 8);
         bindThemeSpinner();
         add(content, label("Color", 15, SUBTEXT, false), 3, 0);
         colorUsageSpinner = new Spinner(this);
+        colorUsageSpinner.setTag("settings:color_usage");
         add(content, framedControl(colorUsageSpinner), 4, 8);
         bindColorUsageSpinner();
         if (prefs.getInt(KEY_COLOR_USAGE, MaterialTheme.COLOR_COVER) == MaterialTheme.COLOR_FIXED) {
             add(content, label("Accent color", 15, SUBTEXT, false), 3, 0);
             colorSpinner = new Spinner(this);
+            colorSpinner.setTag("settings:accent_color");
             add(content, framedControl(colorSpinner), 4, 8);
             bindColorSpinner();
         } else {
@@ -366,57 +406,89 @@ public final class MainActivity extends Activity {
                         : "Accent follows Material Skin's current album cover.",
                     14, SUBTEXT, false), 0, 8);
         }
+        CheckBox backgroundCheckbox = displayCheckbox("Show background image",
+                prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
+        add(content, backgroundCheckbox, 0, 6);
         CheckBox animateCheckbox = displayCheckbox("Animate track changes",
                 prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true), KEY_ANIMATE_TRACK_CHANGES);
         add(content, animateCheckbox, 0, 2);
         add(content, label("Applies smooth transitions to artwork, track information and playback progress.",
                 14, SUBTEXT, false), 0, 6);
-        CheckBox backgroundCheckbox = displayCheckbox("Show background image",
-                prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
-        add(content, backgroundCheckbox, 0, 6);
-        LinearLayout backgroundTransitionControls = new LinearLayout(this);
-        backgroundTransitionControls.setOrientation(LinearLayout.VERTICAL);
-        add(backgroundTransitionControls, label("Background transition", 15, SUBTEXT, false), 3, 0);
-        Spinner backgroundTransitionSpinner = new Spinner(this);
-        List<String> backgroundModes = new ArrayList<>();
-        backgroundModes.add("Standard");
-        backgroundModes.add("Crossfade");
-        String[] backgroundModeKeys = {"sync", "crossfade"};
-        String[] backgroundModeHelp = {
+        LinearLayout coverTransitionControls = transitionSelector("Cover transition",
+                KEY_COVER_TRANSITION, coverTransitionMode(), 0, new String[] {
+                "Switches artwork halfway through the transition.",
+                "Fades out the old cover before fading in the new cover.",
+                "Smoothly blends outgoing and incoming cover artwork.",
+                "Blends covers with less overlap.",
+                "Slides and fades the old cover up, then slides and fades the new cover in.",
+                "Shrinks and fades the old cover, then grows and fades in the new one.",
+                "Blurs the old cover and sharpens the new cover while fading. May be GPU-intensive on older devices.",
+                "Crossfades the covers while blurring the old cover and sharpening the new one. May cause slowdowns or crashes on some devices.",
+                "Reveals the new cover from left to right. Falls back to Fade out / in on older WebViews."
+        });
+        add(content, coverTransitionControls, 0, 18);
+        LinearLayout backgroundTransitionControls = transitionSelector("Background transition",
+                KEY_BACKGROUND_TRANSITION, backgroundTransitionMode(), 0, new String[] {
                 "Changes the background image halfway through the cover transition. Reduces GPU load and may improve stability on older devices.",
-                "Smoothly blends background images. May cause slowdowns or crashes on some devices."
-        };
-        ArrayAdapter<String> backgroundAdapter = themedSpinnerAdapter(backgroundModes);
-        backgroundAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        backgroundTransitionSpinner.setAdapter(backgroundAdapter);
-        backgroundTransitionSpinner.setContentDescription("Background transition");
-        String savedBackgroundMode = backgroundTransitionMode();
-        int selectedBackgroundMode = 0;
-        for (int i = 0; i < backgroundModeKeys.length; i++)
-            if (backgroundModeKeys[i].equals(savedBackgroundMode)) selectedBackgroundMode = i;
-        backgroundTransitionSpinner.setSelection(selectedBackgroundMode);
-        add(backgroundTransitionControls, framedControl(backgroundTransitionSpinner), 4, 8);
-        TextView backgroundHelp = label(backgroundModeHelp[selectedBackgroundMode], 14, SUBTEXT, false);
-        add(backgroundTransitionControls, backgroundHelp, 0, 0);
+                "Fades out the old background, switches the image, then fades in the new background.",
+                "Smoothly blends background images. May cause slowdowns or crashes on some devices.",
+                "Blends the backgrounds with less overlap. May cause slowdowns or crashes on some devices.",
+                "Slides and fades the background out, then in. May cause slowdowns on some devices.",
+                "Shrinks and fades the old background, then grows and fades in the new one.",
+                "Adds blur during fade out and in. May be GPU-intensive on older devices.",
+                "Crossfades two background images with additional animated blur. May cause slowdowns or crashes on some devices.",
+                "Reveals the new background from left to right. Falls back to Fade out / in on older WebViews."
+        });
         add(content, backgroundTransitionControls, 0, 18);
+        LinearLayout trackTransitionControls = transitionSelector("Track text transition",
+                KEY_TRACK_TEXT_TRANSITION, trackTextTransitionMode(), 10, new String[] {
+                "Switches track text halfway through the transition.",
+                "Fades out the previous track text before fading in the new text.",
+                "Smoothly blends outgoing and incoming track text.",
+                "Reduces the overlap of outgoing and incoming text.",
+                "Slides the old text up while fading out and the new text up while fading in.",
+                "Shrinks the old text while fading out, then grows the new text from a smaller size.",
+                "Blurs the old text while fading out, then sharpens the new text while fading in.",
+                "Crossfades the text while blurring the old text and sharpening the new one. May be GPU-intensive on older devices.",
+                "Reveals the new text from left to right. Falls back to Fade out / in on older WebViews."
+        });
+
+        add(trackTransitionControls, label("Transition duration", 15, SUBTEXT, false), 3, 0);
+        Spinner durationSpinner = new Spinner(this);
+        durationSpinner.setTag("settings:transition_duration");
+        List<String> durationLabels = new ArrayList<>();
+        int selectedDuration = 0;
+        int savedDuration = transitionDuration();
+        for (int i = 0; i < CoverTransition.DURATIONS_MS.length; i++) {
+            int ms = CoverTransition.DURATIONS_MS[i];
+            durationLabels.add((ms / 1000.0) + " s");
+            if (ms == savedDuration) selectedDuration = i;
+        }
+        ArrayAdapter<String> durationAdapter = themedSpinnerAdapter(durationLabels);
+        durationAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        durationSpinner.setAdapter(durationAdapter);
+        durationSpinner.setContentDescription("Transition duration");
+        durationSpinner.setSelection(selectedDuration);
+        add(trackTransitionControls, framedControl(durationSpinner), 4, 8);
+        add(trackTransitionControls, label("Sets the shared duration of all synchronized track transitions.",
+                14, SUBTEXT, false), 0, 0);
+        durationSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos < 0 || pos >= CoverTransition.DURATIONS_MS.length) return;
+                prefs.edit().putInt(KEY_TRANSITION_DURATION, CoverTransition.DURATIONS_MS[pos]).apply();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        add(content, trackTransitionControls, 0, 18);
         Runnable updateTransitionControls = () -> {
             boolean animate = animateCheckbox.isChecked();
             boolean background = backgroundCheckbox.isChecked();
             boolean applicable = animate && background;
-            backgroundTransitionControls.setVisibility(animate || background ? View.VISIBLE : View.GONE);
-            backgroundTransitionControls.setAlpha(applicable ? 1f : .45f);
-            backgroundTransitionSpinner.setEnabled(applicable);
-            backgroundTransitionSpinner.setFocusable(applicable);
+            coverTransitionControls.setVisibility(animate ? View.VISIBLE : View.GONE);
+            trackTransitionControls.setVisibility(animate ? View.VISIBLE : View.GONE);
+            backgroundTransitionControls.setVisibility(applicable ? View.VISIBLE : View.GONE);
         };
         updateTransitionControls.run();
-        backgroundTransitionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                if (pos < 0 || pos >= backgroundModeKeys.length) return;
-                prefs.edit().putString(KEY_BACKGROUND_TRANSITION, backgroundModeKeys[pos]).apply();
-                backgroundHelp.setText(backgroundModeHelp[pos]);
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) { }
-        });
         animateCheckbox.setOnCheckedChangeListener((button, checked) -> {
             prefs.edit().putBoolean(KEY_ANIMATE_TRACK_CHANGES, checked).apply();
             updateTransitionControls.run();
@@ -427,6 +499,7 @@ public final class MainActivity extends Activity {
         });
         content.addView(label("DISPLAY", 15, ACCENT, true));
         awakeCheckbox = new CheckBox(this);
+        awakeCheckbox.setTag("settings:keep_awake");
         awakeCheckbox.setText("Keep screen awake");
         awakeCheckbox.setTextColor(TEXT);
         awakeCheckbox.setTextSize(17);
@@ -468,6 +541,7 @@ public final class MainActivity extends Activity {
                 : "Options save automatically. Select a server and player, then start Now Playing.",
                 14, SUBTEXT, false), 0, 16);
         returnButton = button(configured() ? "Back to Now Playing" : "Start Now Playing");
+        returnButton.setTag("settings:return_to_now_playing");
         returnButton.setEnabled(configured());
         returnButton.setOnClickListener(v -> returnToNowPlaying());
         add(content, returnButton, 0, 6);
@@ -506,15 +580,127 @@ public final class MainActivity extends Activity {
             int target = focusAfterAppearanceChange;
             int scrollY = draftScrollY;
             focusAfterAppearanceChange = -1;
-            scroll.post(() -> {
-                scroll.scrollTo(0, scrollY);
-                View focus = target == 1 ? colorUsageSpinner
-                        : target == 2 ? colorSpinner
-                        : themeSpinner;
-                if (focus != null) focus.requestFocus();
-                else if (themeSpinner != null) themeSpinner.requestFocus();
-            });
+            View focus = target == 1 ? colorUsageSpinner
+                    : target == 2 ? colorSpinner : themeSpinner;
+            if (focus == null) focus = themeSpinner;
+            restoreSettingsPosition(scroll, scrollY, focus, true);
+        } else if (settingsSessionPositionSaved) {
+            View focus = settingsSessionFocus == null ? null
+                    : scroll.findViewWithTag(settingsSessionFocus);
+            restoreSettingsPosition(scroll, settingsSessionScrollY, focus, false);
         }
+    }
+
+    private void rememberSettingsPosition() {
+        if (settingsScroll == null || !settingsScroll.isAttachedToWindow()) return;
+        settingsSessionScrollY = settingsScroll.getScrollY();
+        View focused = settingsScroll.findFocus();
+        Object tag = focused == null ? null : focused.getTag();
+        settingsSessionFocus = tag instanceof String ? (String) tag : null;
+        settingsSessionPositionSaved = true;
+        // Never retain an obsolete Settings tree once Now Playing is shown.
+        settingsScroll = null;
+        focusAfterAppearanceChange = -1;
+    }
+
+    private void restoreSettingsPosition(ScrollView scroll, int savedY, View focus,
+                                         boolean appearanceRebuild) {
+        // Restore only after the new hierarchy has been measured, before its
+        // first visible frame. A stale callback must not touch a later screen.
+        scroll.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                scroll.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (settingsScroll != scroll || displayVisible || !scroll.isAttachedToWindow())
+                    return true;
+                int maxY = Math.max(0, scroll.getChildAt(0).getHeight()
+                        - (scroll.getHeight() - scroll.getPaddingTop() - scroll.getPaddingBottom()));
+                int y = Math.max(0, Math.min(savedY, maxY));
+                // Do not let default focus on the first input pull the page
+                // back to the top. On TV restore the previous control when
+                // it is still visible; otherwise leave focus on the viewport.
+                int descendantFocusability = scroll.getDescendantFocusability();
+                scroll.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+                scroll.setFocusableInTouchMode(true);
+                scroll.requestFocus();
+                scroll.setDescendantFocusability(descendantFocusability);
+                if (focus != null && focus.isShown() && focus.isEnabled()
+                        && (appearanceRebuild || !scroll.isInTouchMode())) {
+                    Rect bounds = new Rect();
+                    focus.getDrawingRect(bounds);
+                    scroll.offsetDescendantRectToMyCoords(focus, bounds);
+                    if (appearanceRebuild || (bounds.bottom > y && bounds.top < y + scroll.getHeight()))
+                        focus.requestFocus();
+                }
+                scroll.scrollTo(0, y);
+                return true;
+            }
+        });
+    }
+
+    /** Shared settings UI; semantic group-specific help is supplied by the caller. */
+    private LinearLayout transitionSelector(String title, String key, String savedMode,
+            int helpBottomMargin, String[] help) {
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        add(controls, label(title, 15, SUBTEXT, false), 3, 0);
+        Spinner spinner = new Spinner(this);
+        spinner.setTag("settings:" + key);
+        spinner.setContentDescription(title);
+        List<String> labels = new ArrayList<>();
+        for (String effect : CoverTransition.EFFECT_LABELS) labels.add(effect);
+        spinner.setAdapter(themedSpinnerAdapter(labels));
+        int selected = 0;
+        for (int i = 0; i < CoverTransition.EFFECT_KEYS.length; i++)
+            if (CoverTransition.EFFECT_KEYS[i].equals(savedMode)) selected = i;
+        spinner.setSelection(selected);
+        add(controls, framedControl(spinner), 4, 8);
+        TextView description = label(help[selected], 14, SUBTEXT, false);
+        add(controls, description, 0, helpBottomMargin);
+        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos < 0 || pos >= CoverTransition.EFFECT_KEYS.length) return;
+                prefs.edit().putString(key, CoverTransition.EFFECT_KEYS[pos]).apply();
+                description.setText(help[pos]);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        return controls;
+    }
+
+    private void scheduleDisplayDiagnostics(long delayMs) {
+        handler.removeCallbacks(displayDiagnostics);
+        handler.postDelayed(displayDiagnostics, delayMs);
+    }
+
+    private void logDisplayDiagnostics() {
+        if (!resumed || isFinishing() || isDestroyed()) return;
+        String actual = DisplayDiagnostics.actual(this);
+        WebView view = browser;
+        String nativeReport = actual
+                + " webView=" + (view == null ? "unavailable" : view.getWidth() + "x" + view.getHeight());
+        Log.i(DISPLAY_LOG_TAG, nativeReport);
+        if (view == null || !displayVisible || !browserReady) return;
+        int serial = requestSerial;
+        // Numeric dimensions only: never log arbitrary page content, URLs,
+        // titles, server addresses or JavaScript return strings.
+        view.evaluateJavascript("(function(){var s=window.__lyrionCoverTransition;"
+                + "return [window.innerWidth,window.innerHeight,window.devicePixelRatio||1,"
+                + "s&&s.snapshotWidth||0,s&&s.snapshotHeight||0];})()", raw -> {
+            if (browser != view || !displayVisible || !resumed || requestSerial != serial
+                    || isFinishing() || isDestroyed()) return;
+            try {
+                JSONArray values = new JSONArray(raw);
+                if (values.length() != 5) return;
+                int width = values.getInt(0), height = values.getInt(1);
+                double dpr = values.getDouble(2);
+                int canvasWidth = values.getInt(3), canvasHeight = values.getInt(4);
+                if (width <= 0 || height <= 0 || width > 32768 || height > 32768
+                        || !(dpr > 0 && dpr <= 32) || canvasWidth < 0 || canvasWidth > 1024
+                        || canvasHeight < 0 || canvasHeight > 1024) return;
+                Log.i(DISPLAY_LOG_TAG, "viewportCss=" + width + "x" + height + " dpr=" + dpr
+                        + " foregroundSnapshot=" + canvasWidth + "x" + canvasHeight);
+            } catch (Exception ignored) { }
+        });
     }
 
     private <T> ArrayAdapter<T> themedSpinnerAdapter(List<T> items) {
@@ -753,6 +939,18 @@ public final class MainActivity extends Activity {
         return normalized;
     }
 
+    private String coverTransitionMode() {
+        return CoverTransition.normalizeCoverMode(prefs.getString(KEY_COVER_TRANSITION, "crossfade"));
+    }
+
+    private String trackTextTransitionMode() {
+        return CoverTransition.normalizeTextMode(prefs.getString(KEY_TRACK_TEXT_TRANSITION, "crossfade"));
+    }
+
+    private int transitionDuration() {
+        return CoverTransition.normalizeDuration(prefs.getInt(KEY_TRANSITION_DURATION, CoverTransition.DEFAULT_DURATION_MS));
+    }
+
     private void returnToNowPlaying() {
         if (!configured()) {
             Toast.makeText(this, "Select a server and player first.", Toast.LENGTH_SHORT).show();
@@ -768,6 +966,7 @@ public final class MainActivity extends Activity {
 
     private void showDisplay() {
         if (!configured()) { showSettings("Configure a server and player first."); return; }
+        rememberSettingsPosition();
         draftServer = null;
         draftPlayerId = null;
         requestSerial++;
@@ -776,6 +975,7 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(hideGear);
         setFullscreen(true);
         updateWakeFlag();
+        scheduleDisplayDiagnostics(2500);
 
         String server = ServerAddress.normalize(prefs.getString(KEY_SERVER, ""));
         String player = prefs.getString(KEY_PLAYER, "");
@@ -802,7 +1002,7 @@ public final class MainActivity extends Activity {
             setContentView(displayRoot);
             if (action == NowPlayingReturnPolicy.Action.REUSE) {
                 displayLoading.setVisibility(View.GONE);
-                CoverTransition.configure(this, browser, backgroundTransitionMode(),
+                CoverTransition.configure(this, browser, backgroundTransitionMode(), trackTextTransitionMode(), coverTransitionMode(), transitionDuration(),
                         prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
             } else if (action == NowPlayingReturnPolicy.Action.APPLY_OPTIONS) {
                 // CSS-only changes take effect in place. Material's own
@@ -1128,8 +1328,9 @@ public final class MainActivity extends Activity {
             });
         }
         sampleWebPalette(view, null);
+        scheduleDisplayDiagnostics(2500);
         // Optional enhancement: never make startup readiness depend on artwork.
-        CoverTransition.configure(this, view, backgroundTransitionMode(),
+        CoverTransition.configure(this, view, backgroundTransitionMode(), trackTextTransitionMode(), coverTransitionMode(), transitionDuration(),
                 prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
     }
 
@@ -1499,6 +1700,7 @@ public final class MainActivity extends Activity {
     private CheckBox displayCheckbox(String text, boolean checked, String preferenceKey) {
         CheckBox checkbox = new CheckBox(this);
         checkbox.setText(text);
+        checkbox.setTag("settings:" + preferenceKey);
         checkbox.setTextColor(TEXT);
         checkbox.setTextSize(17);
         checkbox.setButtonTintList(ColorStateList.valueOf(ACCENT));

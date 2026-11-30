@@ -40,7 +40,7 @@ Material Skin continues to serve **its own original CSS**. The surrounding nativ
 
 ### Optional track transitions
 
-The app-side transition adapter is enabled by default on the exact verified Material Skin 6.5.0 release and known expanded Now Playing DOM. It preserves Material's native rendering and updates; incompatible versions, layouts or rendering failures fall back to the unmodified display. **Standard** switches the native background at the midpoint of a 1.5-second foreground transition; **Crossfade** also blends the old filtered background and may trigger graphics driver failures on older devices. **Animate track changes** disables the entire adapter independently of **Show background image**. See [Track transition compatibility and implementation](TRACK_TRANSITIONS.md).
+The app-side transition adapter is enabled by default on the exact verified Material Skin 6.5.0 release and known expanded Now Playing DOM. It preserves Material's native rendering and updates; incompatible versions, layouts or rendering failures fall back to the unmodified display. **Standard** switches the native background at the midpoint of the shared transition duration (1.5 seconds by default); **Crossfade** also blends the old filtered background and may trigger graphics driver failures on older devices. **Animate track changes** disables the entire adapter independently of **Show background image**. Foreground cover, background and Track Text independently select from the same nine effects and share one duration; cover and text default to Crossfade, background to Standard. The progress bar always crossfades. Same-cover changes animate no artwork. Foreground Standard holds a bounded snapshot until the midpoint. See [Track transition compatibility and implementation](TRACK_TRANSITIONS.md).
 
 ### Input and display behavior
 
@@ -110,3 +110,9 @@ Do not expose an unauthenticated Lyrion server to the public internet merely for
 - Lyrion branding was [approved by Michael Herger](https://github.com/chrober/lyrion-display/issues/15#issuecomment-6979289683) while the app remains free and open source; release distribution is permitted within that scope.
 
 See [Release instructions](RELEASING.md) for signing-key management and release mechanics.
+
+The native Settings page remembers its scroll offset within the current Activity session when returning to Now Playing. On re-entry it restores the offset before the first visible frame, clamped to the available content height, and restores the previously focused visible control for D-pad navigation when possible. This navigation state is not a persistent preference; a new Activity starts with the normal initial Settings position.
+
+## Passive display diagnostics
+
+Lyrion Display leaves the display resolution and refresh rate entirely under system control. The experimental RC resolution selector and mode requests were removed after physical testing showed UI cropping and persistent crashes; its obsolete saved preference is removed on upgrade. The display listener and delayed passive diagnostics report the actual OS-reported mode, refresh rate, native WebView dimensions, CSS viewport, device pixel ratio and adapter foreground snapshot size (0x0 when not available) under LyrionDisplayMode. The diagnostics never request a display mode or change display settings.
