@@ -84,7 +84,7 @@ Install a signed APK from [GitHub Releases](https://github.com/chrober/lyrion-di
 3. Optionally adjust the **Theme**, **Color**, and **Now Playing Content** settings. Valid changes are saved automatically.
 4. Select **Start Now Playing** during first-time setup. On subsequent visits to Settings, simply press your remote's **Back** button or select **Back to Now Playing**. The next launch goes straight to the saved player's display.
 
-Display and appearance options are saved as soon as you change them, but take effect on the Now Playing screen when you return. The server and player are saved together only after you select a player fetched from that server. If you leave an invalid or unfinished server address in Settings, the last working connection remains available.
+Display and appearance options are saved as soon as you change them, but take effect on the Now Playing screen when you return. Reopening Settings within the same app session restores your last scroll position. The server and player are saved together only after you select a player fetched from that server. If you leave an invalid or unfinished server address in Settings, the last working connection remains available.
 
 The display is intentionally **view-only**. Playback remains controlled through your usual Lyrion clients.
 

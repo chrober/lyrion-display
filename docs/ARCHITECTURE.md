@@ -110,3 +110,5 @@ Do not expose an unauthenticated Lyrion server to the public internet merely for
 - Lyrion branding was [approved by Michael Herger](https://github.com/chrober/lyrion-display/issues/15#issuecomment-6979289683) while the app remains free and open source; release distribution is permitted within that scope.
 
 See [Release instructions](RELEASING.md) for signing-key management and release mechanics.
+
+The native Settings page remembers its scroll offset within the current Activity session when returning to Now Playing. On re-entry it restores the offset before the first visible frame, clamped to the available content height, and restores the previously focused visible control for D-pad navigation when possible. This navigation state is not a persistent preference; a new Activity starts with the normal initial Settings position.

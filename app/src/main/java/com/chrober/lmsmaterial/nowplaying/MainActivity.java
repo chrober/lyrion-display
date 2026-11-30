@@ -10,6 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
@@ -30,6 +31,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
@@ -138,6 +140,10 @@ public final class MainActivity extends Activity {
     private String draftServer;
     private String draftPlayerId;
     private int draftScrollY;
+    // In-memory navigation state only; a new Activity session starts at the top.
+    private int settingsSessionScrollY;
+    private String settingsSessionFocus;
+    private boolean settingsSessionPositionSaved;
     private int focusAfterAppearanceChange = -1;
 
     @Override protected void onCreate(Bundle state) {
@@ -307,8 +313,10 @@ public final class MainActivity extends Activity {
         content.addView(label("LYRION SERVER", 15, ACCENT, true));
         serverInput = input(draftServer != null ? draftServer : prefs.getString(KEY_SERVER, ""),
                 "192.168.1.30:9000 or https://lyrion.local");
+        serverInput.setTag("settings:server");
         add(content, framedControl(serverInput), 5, 6);
         Button discoveryButton = button("Find Lyrion servers");
+        discoveryButton.setTag("settings:find_servers");
         add(content, discoveryButton, 0, 20);
         discoveryButton.setOnClickListener(v -> {
             discoveryButton.setEnabled(false);
@@ -339,25 +347,30 @@ public final class MainActivity extends Activity {
 
         content.addView(label("PLAYER", 15, ACCENT, true));
         playerSpinner = new Spinner(this);
+        playerSpinner.setTag("settings:player");
         add(content, framedControl(playerSpinner), 8, 6);
         playerStatus = label("Choose a server to see its players.", 15, SUBTEXT, false);
         add(content, playerStatus, 0, 8);
         Button refreshButton = button("Refresh player list");
+        refreshButton.setTag("settings:refresh_players");
         add(content, refreshButton, 0, 20);
         refreshButton.setOnClickListener(v -> loadPlayers());
 
         content.addView(label("APPEARANCE", 15, ACCENT, true));
         add(content, label("Theme", 15, SUBTEXT, false), 8, 0);
         themeSpinner = new Spinner(this);
+        themeSpinner.setTag("settings:theme");
         add(content, framedControl(themeSpinner), 4, 8);
         bindThemeSpinner();
         add(content, label("Color", 15, SUBTEXT, false), 3, 0);
         colorUsageSpinner = new Spinner(this);
+        colorUsageSpinner.setTag("settings:color_usage");
         add(content, framedControl(colorUsageSpinner), 4, 8);
         bindColorUsageSpinner();
         if (prefs.getInt(KEY_COLOR_USAGE, MaterialTheme.COLOR_COVER) == MaterialTheme.COLOR_FIXED) {
             add(content, label("Accent color", 15, SUBTEXT, false), 3, 0);
             colorSpinner = new Spinner(this);
+            colorSpinner.setTag("settings:accent_color");
             add(content, framedControl(colorSpinner), 4, 8);
             bindColorSpinner();
         } else {
@@ -380,6 +393,7 @@ public final class MainActivity extends Activity {
         backgroundTransitionControls.setOrientation(LinearLayout.VERTICAL);
         add(backgroundTransitionControls, label("Background transition", 15, SUBTEXT, false), 3, 0);
         Spinner backgroundTransitionSpinner = new Spinner(this);
+        backgroundTransitionSpinner.setTag("settings:background_transition");
         List<String> backgroundModes = new ArrayList<>();
         for (String effect : CoverTransition.EFFECT_LABELS) backgroundModes.add(effect);
         String[] backgroundModeKeys = CoverTransition.EFFECT_KEYS;
@@ -410,6 +424,7 @@ public final class MainActivity extends Activity {
         trackTransitionControls.setOrientation(LinearLayout.VERTICAL);
         add(trackTransitionControls, label("Track text transition", 15, SUBTEXT, false), 3, 0);
         Spinner textTransitionSpinner = new Spinner(this);
+        textTransitionSpinner.setTag("settings:track_text_transition");
         List<String> textModes = new ArrayList<>();
         for (String effect : CoverTransition.EFFECT_LABELS) textModes.add(effect);
         String[] textModeKeys = CoverTransition.EFFECT_KEYS;
@@ -446,6 +461,7 @@ public final class MainActivity extends Activity {
 
         add(trackTransitionControls, label("Transition duration", 15, SUBTEXT, false), 3, 0);
         Spinner durationSpinner = new Spinner(this);
+        durationSpinner.setTag("settings:transition_duration");
         List<String> durationLabels = new ArrayList<>();
         int selectedDuration = 0;
         int savedDuration = transitionDuration();
@@ -499,6 +515,7 @@ public final class MainActivity extends Activity {
         });
         content.addView(label("DISPLAY", 15, ACCENT, true));
         awakeCheckbox = new CheckBox(this);
+        awakeCheckbox.setTag("settings:keep_awake");
         awakeCheckbox.setText("Keep screen awake");
         awakeCheckbox.setTextColor(TEXT);
         awakeCheckbox.setTextSize(17);
@@ -540,6 +557,7 @@ public final class MainActivity extends Activity {
                 : "Options save automatically. Select a server and player, then start Now Playing.",
                 14, SUBTEXT, false), 0, 16);
         returnButton = button(configured() ? "Back to Now Playing" : "Start Now Playing");
+        returnButton.setTag("settings:return_to_now_playing");
         returnButton.setEnabled(configured());
         returnButton.setOnClickListener(v -> returnToNowPlaying());
         add(content, returnButton, 0, 6);
@@ -578,15 +596,61 @@ public final class MainActivity extends Activity {
             int target = focusAfterAppearanceChange;
             int scrollY = draftScrollY;
             focusAfterAppearanceChange = -1;
-            scroll.post(() -> {
-                scroll.scrollTo(0, scrollY);
-                View focus = target == 1 ? colorUsageSpinner
-                        : target == 2 ? colorSpinner
-                        : themeSpinner;
-                if (focus != null) focus.requestFocus();
-                else if (themeSpinner != null) themeSpinner.requestFocus();
-            });
+            View focus = target == 1 ? colorUsageSpinner
+                    : target == 2 ? colorSpinner : themeSpinner;
+            if (focus == null) focus = themeSpinner;
+            restoreSettingsPosition(scroll, scrollY, focus, true);
+        } else if (settingsSessionPositionSaved) {
+            View focus = settingsSessionFocus == null ? null
+                    : scroll.findViewWithTag(settingsSessionFocus);
+            restoreSettingsPosition(scroll, settingsSessionScrollY, focus, false);
         }
+    }
+
+    private void rememberSettingsPosition() {
+        if (settingsScroll == null || !settingsScroll.isAttachedToWindow()) return;
+        settingsSessionScrollY = settingsScroll.getScrollY();
+        View focused = settingsScroll.findFocus();
+        Object tag = focused == null ? null : focused.getTag();
+        settingsSessionFocus = tag instanceof String ? (String) tag : null;
+        settingsSessionPositionSaved = true;
+        // Never retain an obsolete Settings tree once Now Playing is shown.
+        settingsScroll = null;
+        focusAfterAppearanceChange = -1;
+    }
+
+    private void restoreSettingsPosition(ScrollView scroll, int savedY, View focus,
+                                         boolean appearanceRebuild) {
+        // Restore only after the new hierarchy has been measured, before its
+        // first visible frame. A stale callback must not touch a later screen.
+        scroll.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                scroll.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (settingsScroll != scroll || displayVisible || !scroll.isAttachedToWindow())
+                    return true;
+                int maxY = Math.max(0, scroll.getChildAt(0).getHeight()
+                        - (scroll.getHeight() - scroll.getPaddingTop() - scroll.getPaddingBottom()));
+                int y = Math.max(0, Math.min(savedY, maxY));
+                // Do not let default focus on the first input pull the page
+                // back to the top. On TV restore the previous control when
+                // it is still visible; otherwise leave focus on the viewport.
+                int descendantFocusability = scroll.getDescendantFocusability();
+                scroll.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+                scroll.setFocusableInTouchMode(true);
+                scroll.requestFocus();
+                scroll.setDescendantFocusability(descendantFocusability);
+                if (focus != null && focus.isShown() && focus.isEnabled()
+                        && (appearanceRebuild || !scroll.isInTouchMode())) {
+                    Rect bounds = new Rect();
+                    focus.getDrawingRect(bounds);
+                    scroll.offsetDescendantRectToMyCoords(focus, bounds);
+                    if (appearanceRebuild || (bounds.bottom > y && bounds.top < y + scroll.getHeight()))
+                        focus.requestFocus();
+                }
+                scroll.scrollTo(0, y);
+                return true;
+            }
+        });
     }
 
     private <T> ArrayAdapter<T> themedSpinnerAdapter(List<T> items) {
@@ -848,6 +912,7 @@ public final class MainActivity extends Activity {
 
     private void showDisplay() {
         if (!configured()) { showSettings("Configure a server and player first."); return; }
+        rememberSettingsPosition();
         draftServer = null;
         draftPlayerId = null;
         requestSerial++;
@@ -1579,6 +1644,7 @@ public final class MainActivity extends Activity {
     private CheckBox displayCheckbox(String text, boolean checked, String preferenceKey) {
         CheckBox checkbox = new CheckBox(this);
         checkbox.setText(text);
+        checkbox.setTag("settings:" + preferenceKey);
         checkbox.setTextColor(TEXT);
         checkbox.setTextSize(17);
         checkbox.setButtonTintList(ColorStateList.valueOf(ACCENT));

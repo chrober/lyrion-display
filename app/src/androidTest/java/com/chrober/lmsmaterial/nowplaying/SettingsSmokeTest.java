@@ -24,6 +24,10 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ScrollView;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicInteger;
 import android.widget.TextView;
 
 /** API 22+ native UI tests, running on a clean emulator profile. */
@@ -206,6 +210,48 @@ public final class SettingsSmokeTest {
                 String configured = activity.getSharedPreferences(
                         "material_now_playing", Context.MODE_PRIVATE).getString("server", "");
                 assertEquals("", configured);
+            });
+        }
+    }
+
+    @Test public void settingsScrollPositionSurvivesNavigationWithinActivity() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            AtomicInteger saved = new AtomicInteger();
+            scenario.onActivity(activity -> {
+                ViewGroup root = activity.findViewById(android.R.id.content);
+                ScrollView scroll = (ScrollView) root.getChildAt(0);
+                assertTrue("Settings must have scrollable content", scroll.getChildAt(0).getHeight() > scroll.getHeight());
+                int y = (scroll.getChildAt(0).getHeight() - scroll.getHeight()) / 2;
+                scroll.scrollTo(0, y);
+                saved.set(scroll.getScrollY());
+                assertTrue(saved.get() > 0);
+                // Supply a local, unreachable endpoint. Enter the real display
+                // path and reopen Settings immediately, before asynchronous
+                // preflight can finish; no external LMS is required.
+                activity.getSharedPreferences("material_now_playing", Context.MODE_PRIVATE)
+                        .edit().putString("server", "http://127.0.0.1:1")
+                        .putString("player_id", "test-player").commit();
+                try {
+                    Method display = MainActivity.class.getDeclaredMethod("showDisplay");
+                    Method settings = MainActivity.class.getDeclaredMethod("showSettings", String.class);
+                    display.setAccessible(true);
+                    settings.setAccessible(true);
+                    display.invoke(activity);
+                    settings.invoke(activity, (String) null);
+                } catch (ReflectiveOperationException e) {
+                    throw new AssertionError("Could not exercise Settings navigation", e);
+                }
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> {
+                ViewGroup root = activity.findViewById(android.R.id.content);
+                ScrollView scroll = (ScrollView) root.getChildAt(0);
+                assertEquals("Reopening Settings restores the previous scroll offset",
+                        saved.get(), scroll.getScrollY());
+                android.content.SharedPreferences prefs = activity.getSharedPreferences(
+                        "material_now_playing", Context.MODE_PRIVATE);
+                assertFalse("Navigation state is not a persistent preference", prefs.contains("settings_scroll_y"));
+                prefs.edit().clear().commit();
             });
         }
     }
