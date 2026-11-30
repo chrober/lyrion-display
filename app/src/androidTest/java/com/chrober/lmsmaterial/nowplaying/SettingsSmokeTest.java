@@ -310,6 +310,26 @@ public final class SettingsSmokeTest {
         }
     }
 
+    @Test public void displayResolutionVisibilityMatchesDeviceCapability() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                View root = activity.findViewById(android.R.id.content);
+                View selector = root.findViewWithTag("settings:display_resolution");
+                boolean available = !DisplayResolution.choices(activity).isEmpty();
+                if (available) {
+                    assertNotNull(selector);
+                    assertTrue(selector.isShown());
+                    assertEquals("System default", ((android.widget.Spinner) selector).getItemAtPosition(0));
+                } else {
+                    assertNull(selector);
+                    assertNull(findText(root, "Display resolution"));
+                }
+                if (Build.VERSION.SDK_INT < 23 || !DisplayResolution.isTv(activity))
+                    assertNull(selector);
+            });
+        }
+    }
+
     @Test public void settingsDoNotKeepDisplayAwake() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {

@@ -601,6 +601,8 @@
         var scale = Math.min(window.devicePixelRatio || 1, 1024/Math.max(g.width,g.height));
         c.width = Math.max(1, Math.round(g.width*scale));
         c.height = Math.max(1, Math.round(g.height*scale));
+        state.snapshotWidth=c.width;
+        state.snapshotHeight=c.height;
         var ctx = c.getContext('2d');
         if (!ctx) return null;
         var fit = Math.min(c.width/img.naturalWidth,c.height/img.naturalHeight);
