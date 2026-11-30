@@ -46,7 +46,7 @@
         if(window.__lyrionCoverTransition===state)delete window.__lyrionCoverTransition;
     };
     var observer, retryTimer, loadTimer, fadeTimer, frame, style, waitingImage;
-    var pending=null, readinessCleanups=[];
+    var pending=null, readinessCleanups=[], backgroundProbe=null;
     var app, parent, image, source, sourceBackground, previous, overlay, visualOverlay;
     var serial = 0, stopped = false;
     var WAIT = 'data-lyrion-cover-wait', OVERLAY = 'data-lyrion-cover-overlay';
@@ -76,6 +76,9 @@
         readinessCleanups=[];
     }
     function removeOverlay() {
+        // Keep the decoded probe alive only through the held/transition
+        // phase, including Standard's midpoint CSS URL release.
+        backgroundProbe=null;
         clearTimeout(fadeTimer);
         if (frame !== undefined) cancelAnimationFrame(frame);
         frame = undefined;
@@ -412,7 +415,7 @@
         clearTimeout(bgTimer);
         releaseBackgroundUrl();
     }
-    function holdBackground(v,parts,img) {
+    function holdBackground(v,parts) {
         // Hold the actual previous CSS resource, including a distinct
         // backdrop URL. Never modify Vue's own style or native filters.
         var node=parts.bg, css=getComputedStyle(node);
@@ -595,7 +598,7 @@
         }
         if(pairedBackground()){
             if(v.bg)parts.bg.setAttribute(VISUAL_WAIT,'');
-        } else holdBackground(v,parts,img);
+        } else holdBackground(v,parts);
         return true;
     }
     function geometry(img) {
@@ -667,7 +670,7 @@
             cancelPending();
             previous=next;
             state.ready=true;
-            if (!overlay) return;
+            if (!overlay) {backgroundProbe=null;return;}
             if(!animate){removeOverlay();return;}
             beginVisualFade(visualOverlay,overlay);
         } catch(e) { disable('render-fallback'); }
@@ -797,8 +800,10 @@
             if(token===serial && !stopped)disable('load-timeout');
         },loadLimit);
         awaitImage(img,null,token,ready);
-        if(needsBackground && token===serial && !stopped)
-            awaitImage(new Image(),bgUrl,token,ready);
+        if(needsBackground && token===serial && !stopped){
+            backgroundProbe=new Image();
+            awaitImage(backgroundProbe,bgUrl,token,ready);
+        }
     }
     function sync(force) {
         if (stopped) return;
