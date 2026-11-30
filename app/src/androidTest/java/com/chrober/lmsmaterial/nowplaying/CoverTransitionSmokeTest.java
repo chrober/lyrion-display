@@ -406,7 +406,7 @@ public final class CoverTransitionSmokeTest {
                 f.releaseBackground.countDown();
                 f.await(READY, "true");
                 f.assertClean();
-                assertEquals("\\\"New track\\\"", f.eval("document.querySelector('#np-track-info .np-title').textContent"));
+                assertEquals("\"New track\"", f.eval("document.querySelector('#np-track-info .np-title').textContent"));
             }
         }
     }
