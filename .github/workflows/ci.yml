@@ -40,7 +40,7 @@ jobs:
         with:
           gradle-version: '9.9.1'
           cache-provider: basic
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Test F-Droid submission safety (offline, no GitLab access)
