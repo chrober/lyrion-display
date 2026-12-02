@@ -4,8 +4,8 @@ The application supports Android API **22+**, including Fire OS 6 (Android 7.1, 
 
 ## Versions
 
-- Android Gradle Plugin **9.5.1**
-- Gradle **9.9.1** (AGP 9.5 requires Gradle 9.6.0 or newer)
+- Android Gradle Plugin **9.5.3**
+- Gradle **9.9.3** (AGP 9.5 requires Gradle 9.6.0 or newer)
 - JDK **25** on GitHub Actions for v0.4.0 and later; historical v0.3.0 F-Droid builds still use JDK 17
 - Android `minSdk 22`, `compileSdk 35`, `targetSdk 35`
 
