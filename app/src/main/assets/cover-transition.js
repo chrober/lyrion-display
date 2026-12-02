@@ -2,12 +2,13 @@
  * No Vue hooks, server preference changes or persistent client preferences.
  * Keep a detached snapshot of the last fully loaded foreground cover and its
  * matching track text/background. On the same Vue DOM update, hold the old
- * visual state until the new cover decodes; synchronize the independently
+ * visual state until both required artwork resources are ready; synchronize the independently
  * chosen artwork and Track Text effects with the progress crossfade.
  * Native rendering is unchanged between transitions. ES5-compatible.
  */
 (function () {
     'use strict';
+    var animate=/*__ANIMATE_TRACK_CHANGES__*/true;
     var mode=/*__BACKGROUND_MODE__*/'sync';
     var textMode=/*__TRACK_TEXT_MODE__*/'crossfade';
     var coverMode=/*__COVER_MODE__*/'crossfade';
@@ -23,29 +24,30 @@
     var backgroundEffect=supportedEffect(mode), textEffect=supportedEffect(textMode),
         coverEffect=supportedEffect(coverMode);
     function pairedBackground() {
-        return backgroundEffect==='crossfade'||backgroundEffect==='soft'||
-            backgroundEffect==='blur-crossfade'||backgroundEffect==='wipe';
+        return animate && (backgroundEffect==='crossfade'||backgroundEffect==='soft'||
+            backgroundEffect==='blur-crossfade'||backgroundEffect==='wipe');
     }
     var existing=window.__lyrionCoverTransition;
     if(existing) {
         if(existing.backgroundMode===mode && existing.trackTextMode===textMode &&
-            existing.coverMode===coverMode && existing.duration===duration)return existing.status;
+            existing.coverMode===coverMode && existing.duration===duration && existing.animate===animate)return existing.status;
         // A reused document receives new preferences atomically. Remove all
         // old timers, masks and styles before installing the new timeline.
         if(typeof existing.stop!=='function')return existing.status;
         existing.stop();
     }
     var state = window.__lyrionCoverTransition = {status:'checking',ready:false,
-        backgroundMode:mode,trackTextMode:textMode,coverMode:coverMode,duration:duration,
+        backgroundMode:mode,trackTextMode:textMode,coverMode:coverMode,duration:duration,animate:animate,
         effectiveBackgroundMode:backgroundEffect,effectiveTrackTextMode:textEffect,effectiveCoverMode:coverEffect};
-    // Explicit user opt-out restores native rendering, including a reused
-    // document. Re-enabling creates a fresh adapter with normal validation.
+    // Explicit teardown restores native rendering, including a reused
+    // document. Changed settings create a fresh validated adapter.
     state.stop=function(){
         disable('disabled');
         if(window.__lyrionCoverTransition===state)delete window.__lyrionCoverTransition;
     };
-    var observer, retryTimer, loadTimer, fadeTimer, frame, style, waitingImage, listeningImage;
-    var app, parent, image, source, previous, overlay, visualOverlay;
+    var observer, retryTimer, loadTimer, fadeTimer, frame, style, waitingImage;
+    var pending=null, readinessCleanups=[], backgroundProbe=null;
+    var app, parent, image, source, sourceBackground, previous, overlay, visualOverlay;
     var serial = 0, stopped = false;
     var WAIT = 'data-lyrion-cover-wait', OVERLAY = 'data-lyrion-cover-overlay';
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
@@ -69,10 +71,14 @@
     function cancelPending() {
         ++serial;
         clearTimeout(loadTimer);
-        if (listeningImage) listeningImage.removeEventListener('load', onLoad);
-        listeningImage = null;
+        pending=null;
+        for(var i=0;i<readinessCleanups.length;i++)readinessCleanups[i]();
+        readinessCleanups=[];
     }
     function removeOverlay() {
+        // Keep the decoded probe alive only through the held/transition
+        // phase, including Standard's midpoint CSS URL release.
+        backgroundProbe=null;
         clearTimeout(fadeTimer);
         if (frame !== undefined) cancelAnimationFrame(frame);
         frame = undefined;
@@ -379,17 +385,26 @@
         }
         var progress=captureProgress(parts.progress);
         if(progress)extras.push(progress);
-        return {parts:parts,text:text,bg:bg,bgImage:parts.bg.style.backgroundImage,extras:extras,masked:[],fading:[],
+        return {parts:parts,text:text,bg:bg,bgImage:parts.bg.style.backgroundImage,bgUrl:requiredBackground(parts),extras:extras,masked:[],fading:[],
             identity:trackIdentity(parts),artworkHeld:false,effects:[],effectCss:'',effectStyle:null,
             scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
     }
     function absoluteUrl(url) {
         var a=document.createElement('a');a.href=url;return a.href;
     }
-    function matchesArtwork(cssImage,url) {
-        if(!cssImage||!url)return false;
+    function backgroundUrl(cssImage) {
+        if(!cssImage)return null;
         var match=/^url\((?:"([^"]*)"|'([^']*)'|([^)]*))\)$/.exec(cssImage);
-        return !!match && absoluteUrl(match[1]||match[2]||match[3])===absoluteUrl(url);
+        var url=match && (match[1]||match[2]||match[3]);
+        return url?absoluteUrl(url):null;
+    }
+    function requiredBackground(parts) {
+        // Material 6.5.0 sets currentBgndUrl in the same currentCover
+        // handler as coverUrl. Vue binds it to this native inline style.
+        // Never read the computed URL: our temporary hold overrides it.
+        if(!parts.bg.classList.contains('np-bgnd-cover') ||
+            getComputedStyle(parts.bgParent).display==='none')return null;
+        return backgroundUrl(parts.bg.style.backgroundImage);
     }
     function releaseBackgroundUrl() {
         if(bgHold)bgHold.node.removeAttribute(BG_HOLD);
@@ -400,16 +415,15 @@
         clearTimeout(bgTimer);
         releaseBackgroundUrl();
     }
-    function holdBackground(v,parts,img) {
-        // Only override the URL if the old and new artwork correspond exactly
-        // to the foreground. Never modify Vue's own style or native filters.
+    function holdBackground(v,parts) {
+        // Hold the actual previous CSS resource, including a distinct
+        // backdrop URL. Never modify Vue's own style or native filters.
         var node=parts.bg, css=getComputedStyle(node);
         if(!bgRule || !node.classList.contains('np-bgnd-cover') ||
             getComputedStyle(parts.bgParent).display==='none' ||
             css.visibility!=='visible' || css.opacity!=='1' ||
-            !matchesArtwork(v.bgImage,previous.url) ||
-            !matchesArtwork(node.style.backgroundImage,img.getAttribute('src')) ||
-            v.bgImage===node.style.backgroundImage)return;
+            !v.bgUrl || !requiredBackground(parts) ||
+            v.bgUrl===requiredBackground(parts))return;
         bgRule.setProperty('background-image',v.bgImage,'important');
         if(!bgRule.getPropertyValue('background-image'))return;
         bgHold={node:node,target:node.style.backgroundImage};
@@ -574,7 +588,8 @@
             } else extra.parent.appendChild(extra.clone);
         }
         maskText(v,parts);
-        if(!includeArtwork)return true;
+        v.artworkHeld=false;
+        if(!includeArtwork || v.bgUrl===requiredBackground(parts) || !requiredBackground(parts))return true;
         v.artworkHeld=true;
         if (v.bg) {
             v.bg.style.transition='none';
@@ -583,7 +598,7 @@
         }
         if(pairedBackground()){
             if(v.bg)parts.bg.setAttribute(VISUAL_WAIT,'');
-        } else holdBackground(v,parts,img);
+        } else holdBackground(v,parts);
         return true;
     }
     function geometry(img) {
@@ -647,14 +662,16 @@
     function finish(img,url,token) {
         if (stopped || token!==serial) return;
         try {
-            if (getImage()!==img || img.getAttribute('src')!==url) { sync(); return; }
+            if (getImage()!==img || img.getAttribute('src')!==url ||
+                requiredBackground(visualParts())!==sourceBackground) { sync(); return; }
             if (!normal(img)) { sync(); return; }
             var next = snapshot(img,url);
             if (!next) { disable('snapshot-unavailable'); return; }
             cancelPending();
             previous=next;
             state.ready=true;
-            if (!overlay) return;
+            if (!overlay) {backgroundProbe=null;return;}
+            if(!animate){removeOverlay();return;}
             beginVisualFade(visualOverlay,overlay);
         } catch(e) { disable('render-fallback'); }
     }
@@ -721,19 +738,72 @@
         previous.visual=visual;
         beginVisualFade(visualOverlay,null);
     }
-    function onLoad() {
-        var img=listeningImage, url=source, token=serial;
-        if (!img || !img.complete || !img.naturalWidth) return;
-        img.removeEventListener('load',onLoad);
-        // decode() is optional on older Fire OS WebViews. Their load event
-        // and natural dimensions are the compatibility fallback.
-        if (typeof img.decode==='function') {
-            try {
-                img.decode().then(function(){finish(img,url,token);},function(){
-                    if (token===serial && !stopped) disable('decode-fallback');
-                });
-            } catch(e) { disable('decode-fallback'); }
-        } else finish(img,url,token);
+    // A single load/decode contract for the live foreground and any
+    // CSS background resource. A detached Image has no DOM/GPU layer.
+    // Even when the URL equals the cover, explicitly decode the CSS
+    // resource; the browser can coalesce/cache identical network requests.
+    function awaitImage(img, url, token, ready) {
+        var decoding=false, done=false;
+        function current(){return !stopped && token===serial && !done;}
+        function cleanup(){
+            if(done)return;
+            done=true;
+            img.removeEventListener('load',loaded);
+            img.removeEventListener('error',failed);
+            img=null;
+            ready=null;
+        }
+        function failed(){
+            if(!current())return;
+            // Material may replace a failed native cover with DEFAULT_COVER.
+            // Let sync observe that replacement before failing closed.
+            try{
+                if(getImage()!==image || image.getAttribute('src')!==source ||
+                    requiredBackground(visualParts())!==sourceBackground){
+                    sync();return;
+                }
+                disable('decode-fallback');
+            }catch(e){disable('render-fallback');}
+        }
+        function complete(){
+            if(!current())return;
+            var callback=ready;
+            cleanup();
+            callback();
+        }
+        function loaded(){
+            if(!current() || decoding || !img.complete)return;
+            if(!img.naturalWidth || !img.naturalHeight){failed();return;}
+            decoding=true;
+            img.removeEventListener('load',loaded);
+            if(typeof img.decode==='function'){
+                try{img.decode().then(complete,failed);}
+                catch(e){failed();}
+            }else complete();
+        }
+        readinessCleanups.push(cleanup);
+        img.addEventListener('load',loaded);
+        img.addEventListener('error',failed);
+        if(url)img.src=url;
+        loaded();
+    }
+    function awaitArtwork(img,url,bgUrl){
+        var token=serial;
+        var needsBackground=bgUrl && (!previous || previous.visual.bgUrl!==bgUrl);
+        var remaining=needsBackground?2:1;
+        pending={token:token};
+        function ready(){
+            if(stopped || token!==serial)return;
+            if(--remaining===0)finish(img,url,token);
+        }
+        loadTimer=setTimeout(function(){
+            if(token===serial && !stopped)disable('load-timeout');
+        },loadLimit);
+        awaitImage(img,null,token,ready);
+        if(needsBackground && token===serial && !stopped){
+            backgroundProbe=new Image();
+            awaitImage(backgroundProbe,bgUrl,token,ready);
+        }
     }
     function sync(force) {
         if (stopped) return;
@@ -741,10 +811,11 @@
             var next=getImage();
             if (!next) { disable('unsupported-dom'); return; }
             var url=next.getAttribute('src'), p=next.parentNode;
+            var bgUrl=requiredBackground(visualParts());
             if (parent && p!==parent && !force) { disable('changed-layout'); return; }
             if (!normal(next)) {
                 cancelPending(); removeOverlay(); previous=null;
-                image=null; parent=p; source=null; state.ready=false;
+                image=null; parent=p; source=null; sourceBackground=null; state.ready=false;
                 return;
             }
             if(visualOverlay) {
@@ -769,7 +840,8 @@
                     }
                 }
             }
-            if (!force && next===image && url===source) {
+            if (!force && next===image && url===source && (!pending || bgUrl===sourceBackground)) {
+                if(!pending)sourceBackground=bgUrl;
                 // A new track may reuse exactly the same cover URL.
                 // Keep the images native and fade only track information
                 // and progress. Ordinary time/buffer updates just refresh
@@ -787,7 +859,7 @@
                     }
                     var visual=captureVisual();
                     if(!visual){disable('unsupported-dom');return;}
-                    if(changedTrack(previous.visual.identity,visual.identity))
+                    if(animate && changedTrack(previous.visual.identity,visual.identity))
                         fadeSameArtwork(next,visual);
                     else previous.visual=visual;
                 }
@@ -797,18 +869,15 @@
             // The live cover may have been scaled/faded by our own effect;
             // validate its native geometry and opacity only after cleanup.
             if(!normal(next)){
-                previous=null;image=null;parent=p;source=null;state.ready=false;
+                previous=null;image=null;parent=p;source=null;sourceBackground=null;state.ready=false;
                 return;
             }
             if (force || (previous && !sameGeometry(previous.geometry,geometry(next)))) previous=null;
             state.ready=false;
-            image=next; parent=p; source=url;
+            image=next; parent=p; source=url; sourceBackground=bgUrl;
             if (previous && previous.url!==url) showPrevious(next);
             if(stopped)return;
-            listeningImage=next;
-            next.addEventListener('load',onLoad);
-            loadTimer=setTimeout(function(){ disable('load-timeout'); },loadLimit);
-            onLoad();
+            awaitArtwork(next,url,bgUrl);
         } catch(e) { disable('render-fallback'); }
     }
     function onResize() { sync(true); }
