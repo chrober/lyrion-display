@@ -4,6 +4,7 @@ param(
     [string]$Adb = 'D:\Android\Sdk\platform-tools\adb.exe',
     [string]$Device = '192.168.1.45:5555',
     [string]$Server = 'http://192.168.1.111:9000',
+    [string]$PlayerName = 'Wohnzimmer',
     [string]$PlayerId,
     [string]$Apk,
     [ValidateRange(1,60)][int]$Switches = 20,
@@ -37,11 +38,12 @@ function Mark([string]$Message) {
 if (!(Test-Path -LiteralPath $Adb)) { throw "ADB not found: $Adb" }
 $players = @( (Rpc '' @('players',0,100)).players_loop )
 if (!$PlayerId) {
-    if ($players.Count -ne 1) {
+    $matches = @($players | Where-Object { $_.name -eq $PlayerName })
+    if ($matches.Count -ne 1) {
         $players | Select-Object name,playerid,connected | Format-Table | Out-Host
-        throw 'Specify -PlayerId from the list above. The script will not guess which player to control.'
+        throw "Expected exactly one player named '$PlayerName'. Specify -PlayerId explicitly."
     }
-    $PlayerId = $players[0].playerid
+    $PlayerId = $matches[0].playerid
 }
 if (!($players | Where-Object { $_.playerid -eq $PlayerId })) { throw 'Unknown player ID' }
 $initial = Rpc $PlayerId @('status','-',1)
