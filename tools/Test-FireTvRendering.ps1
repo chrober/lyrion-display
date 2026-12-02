@@ -8,6 +8,7 @@ param(
     [string]$PlayerId,
     [string]$Apk,
     [string]$ArtifactUrl,
+    [long]$RunId = 46897180933,
     [switch]$Reference,
     [switch]$SingleRun,
     [ValidateRange(1,60)][int]$Switches = 20,
@@ -60,7 +61,18 @@ if (!$SingleRun) {
         if ($files.Count -ne 1) { throw 'Expected exactly one diagnostic APK' }
         $Apk = $files[0].FullName
     }
-    if (!$Apk) { throw 'Specify -Apk or -ArtifactUrl for the diagnostic build.' }
+    if (!$Apk) {
+        if (!(Get-Command gh -ErrorAction SilentlyContinue)) { throw 'GitHub CLI (gh) required for automatic download, or specify -Apk.' }
+        $download = Join-Path ([System.IO.Path]::GetTempPath()) ('lyrion-diagnostic-' + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $download | Out-Null
+        & gh run download $RunId --repo chrober/lyrion-display --name lyrion-display-v0.5.2-signed-rc-FIREOS6-QA-ONLY --dir $download
+        if ($LASTEXITCODE -ne 0) { throw 'Diagnostic artifact download failed. Check gh auth status.' }
+        $files = @(Get-ChildItem $download -Recurse -Filter '*.apk')
+        if ($files.Count -ne 1) { throw 'Expected exactly one diagnostic APK' }
+        $Apk = $files[0].FullName
+        $checksum = Get-Content -LiteralPath "$Apk.sha256" -TotalCount 1
+        if ((Get-FileHash -LiteralPath $Apk -Algorithm SHA256).Hash -ne ($checksum -split '\s+')[0]) { throw 'APK checksum mismatch' }
+    }
     foreach ($referenceRun in @($false,$true)) {
         $label = if ($referenceRun) { 'background-off' } else { 'background-on' }
         $n = if ($referenceRun) { [Math]::Min(10,$Switches) } else { $Switches }
