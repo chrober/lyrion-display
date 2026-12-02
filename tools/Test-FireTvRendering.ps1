@@ -7,6 +7,8 @@ param(
     [string]$PlayerName = 'Wohnzimmer',
     [string]$PlayerId,
     [string]$Apk,
+    [switch]$Reference,
+    [switch]$SingleRun,
     [ValidateRange(1,60)][int]$Switches = 20,
     [ValidateRange(3,30)][int]$IntervalSeconds = 6,
     [string]$OutputDirectory = (Join-Path $PWD ('firetv-diagnosis-' + (Get-Date -Format yyyyMMdd-HHmmss)))
@@ -38,14 +40,25 @@ function Mark([string]$Message) {
 if (!(Test-Path -LiteralPath $Adb)) { throw "ADB not found: $Adb" }
 $players = @( (Rpc '' @('players',0,100)).players_loop )
 if (!$PlayerId) {
-    $matches = @($players | Where-Object { $_.name -eq $PlayerName })
-    if ($matches.Count -ne 1) {
+    $playerMatches = @($players | Where-Object { $_.name -eq $PlayerName })
+    if ($playerMatches.Count -ne 1) {
         $players | Select-Object name,playerid,connected | Format-Table | Out-Host
         throw "Expected exactly one player named '$PlayerName'. Specify -PlayerId explicitly."
     }
-    $PlayerId = $matches[0].playerid
+    $PlayerId = $playerMatches[0].playerid
 }
 if (!($players | Where-Object { $_.playerid -eq $PlayerId })) { throw 'Unknown player ID' }
+if (!$SingleRun) {
+    $root = $OutputDirectory
+    foreach ($referenceRun in @($false,$true)) {
+        $label = if ($referenceRun) { 'background-off' } else { 'background-on' }
+        $n = if ($referenceRun) { [Math]::Min(10,$Switches) } else { $Switches }
+        & $PSCommandPath -Adb $Adb -Device $Device -Server $Server -PlayerId $PlayerId -Apk $(if (!$referenceRun) {$Apk}) -Switches $n -IntervalSeconds $IntervalSeconds -OutputDirectory (Join-Path $root $label) -SingleRun -Reference:$referenceRun
+    }
+    Compress-Archive -Path (Join-Path $root '*') -DestinationPath "$root.zip" -Force
+    Write-Host "Combined diagnostics: $root.zip"
+    return
+}
 $initial = Rpc $PlayerId @('status','-',1)
 $count = [int]$initial.playlist_tracks
 if ($count -lt 2) { throw 'The selected player needs an existing playlist with at least two tracks, preferably from different albums.' }
@@ -69,7 +82,7 @@ try {
     # Preserve the existing log buffers; stream only new output.
     $log = Start-Process -FilePath $Adb -ArgumentList @('-s',$Device,'logcat','-b','all','-v','threadtime','-T','1') -RedirectStandardOutput (Join-Path $OutputDirectory 'logcat.txt') -RedirectStandardError (Join-Path $OutputDirectory 'logcat-stderr.txt') -PassThru -WindowStyle Hidden
     DeviceCommand shell am force-stop $Package
-    DeviceCommand shell am start -n "$Package/.MainActivity" | Out-Host
+    DeviceCommand shell am start -n "$Package/.MainActivity" --ez diagnostic_background ($Reference.IsPresent -eq $false).ToString().ToLowerInvariant() | Out-Host
     Start-Sleep -Seconds 8
     $baseline = AppPid
     if (!$baseline) { throw 'App did not start' }
@@ -107,9 +120,14 @@ try {
         if ($log -and !$log.HasExited) { Stop-Process -Id $log.Id -Force -ErrorAction SilentlyContinue }
         try {
             $null = Rpc $PlayerId @('playlist','index',$index)
+            if ($null -ne $initial.time) { $null = Rpc $PlayerId @('time',[int]$initial.time) }
             if ($originalMode -eq 'pause') { $null = Rpc $PlayerId @('pause',1) }
             elseif ($originalMode -eq 'stop') { $null = Rpc $PlayerId @('stop') }
         } catch { Write-Warning "Could not restore player state: $_" }
+        & $Adb -s $Device shell am force-stop $Package | Out-Null
+        & $Adb -s $Device shell am start -n "$Package/.MainActivity" | Out-Null
+        $pattern = 'renderer-gone|EGL_BAD_ALLOC|GL_OUT_OF_MEMORY|SIGSEGV|SIGABRT|FATAL EXCEPTION|lowmemorykiller|lmkd|LyrionRenderTrace'
+        Select-String -Path (Join-Path $OutputDirectory 'logcat.txt') -Pattern $pattern -ErrorAction SilentlyContinue | ForEach-Object { $_.Line } | Out-File (Join-Path $OutputDirectory 'diagnostic-summary.txt') -Encoding utf8
         $zip = "$OutputDirectory.zip"
         Compress-Archive -Path (Join-Path $OutputDirectory '*') -DestinationPath $zip -Force
         Write-Host "Diagnostics: $zip"
