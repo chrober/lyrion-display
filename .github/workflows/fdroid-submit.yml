@@ -96,7 +96,10 @@ jobs:
           grep -Eq "^[[:space:]]*minSdk[[:space:]]+22$" app/build.gradle
           echo "sha=$tagged_sha" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-python@v6
+          gradle_version="$(sed -nE 's@^distributionUrl=https\\://services.gradle.org/distributions/gradle-([0-9]+\.[0-9]+\.[0-9]+)-bin\.zip$@\1@p' gradle/wrapper/gradle-wrapper.properties)"
+          [[ "$gradle_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "gradle_version=$gradle_version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install isolated F-Droid QA tools
@@ -156,7 +159,7 @@ jobs:
           "$sdkmanager_bin" --install 'platforms;android-35' 'build-tools;35.0.0' 'build-tools;34.0.0'
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '9.9.1'
+          gradle-version: ${{ steps.release.outputs.gradle_version }}
           cache-provider: basic
       - name: Independently reproduce the tagged unsigned APK in F-Droid Trixie
         env:
@@ -267,12 +270,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install pinned F-Droid metadata formatter and YAML 1.2 parser
         run: python3 -m pip install --disable-pip-version-check 'fdroidserver==2.4.5' PyYAML 'ruamel.yaml>=0.15,<0.17.22'
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: fdroid-manual-submission-reviewed-metadata
           path: reviewed

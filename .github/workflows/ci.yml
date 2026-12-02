@@ -38,9 +38,9 @@ jobs:
           "$sdkmanager_bin" --install 'platforms;android-35' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '9.9.1'
+          gradle-version: '9.9.3'
           cache-provider: basic
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Test F-Droid submission safety (offline, no GitLab access)

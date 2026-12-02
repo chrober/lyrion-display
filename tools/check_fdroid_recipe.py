@@ -89,7 +89,7 @@ def check(path: pathlib.Path) -> None:
     assert script.find("if (System.getenv('ANDROID_KEYSTORE_PATH'))") >= 0, (
         "Source must permit unsigned release APK builds")
     wrapper = pathlib.Path("gradle/wrapper/gradle-wrapper.properties").read_text()
-    assert "gradle-9.9.1-bin.zip" in wrapper, "Gradle version is not pinned"
+    assert "gradle-9.9.3-bin.zip" in wrapper, "Current Gradle version is not pinned"
     print(f"PASS: disabled recipe {APP_ID} {version} ({code}), source {sha}")
 
 
