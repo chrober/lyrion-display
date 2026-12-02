@@ -55,6 +55,14 @@
     var loadLimit = 8000;
     var BG_HOLD='data-lyrion-bg-hold', bgRule, bgTimer, bgHold=null;
 
+    // Experimental diagnostics: numeric dimensions and fixed phase names only.
+    function trace(phase, detail) {
+        try {
+            if(window.console && console.info)
+                console.info('LyrionRenderTrace: '+phase+' serial='+serial+
+                    ' time='+Date.now()+(detail?' '+detail:''));
+        } catch(ignored) {}
+    }
     function report(status) {
         state.status = status;
         if (window.console && console.info) console.info('LyrionCoverTransition: ' + status);
@@ -78,6 +86,7 @@
     function removeOverlay() {
         // Keep the decoded probe alive only through the held/transition
         // phase, including Standard's midpoint CSS URL release.
+        if(overlay || visualOverlay || backgroundProbe)trace('cleanup-start');
         backgroundProbe=null;
         clearTimeout(fadeTimer);
         if (frame !== undefined) cancelAnimationFrame(frame);
@@ -88,6 +97,8 @@
         overlay = null;
         clearBackgroundHold();
         clearVisualOverlay();
+        trace('cleanup-end','backgrounds='+document.querySelectorAll('['+VISUAL_OVERLAY+'="background"]').length+
+            ' canvases='+document.querySelectorAll('['+OVERLAY+']').length);
     }
     function disable(reason) {
         if (stopped) return;
@@ -594,6 +605,7 @@
         if (v.bg) {
             v.bg.style.transition='none';
             v.bg.style.opacity='1';
+            trace('background-clone-attach');
             parts.bgParent.appendChild(v.bg);
         }
         if(pairedBackground()){
@@ -665,10 +677,12 @@
             if (getImage()!==img || img.getAttribute('src')!==url ||
                 requiredBackground(visualParts())!==sourceBackground) { sync(); return; }
             if (!normal(img)) { sync(); return; }
+            trace('artwork-ready');
             var next = snapshot(img,url);
             if (!next) { disable('snapshot-unavailable'); return; }
             cancelPending();
             previous=next;
+            trace('snapshot-ready','width='+next.canvas.width+' height='+next.canvas.height);
             state.ready=true;
             if (!overlay) {backgroundProbe=null;return;}
             if(!animate){removeOverlay();return;}
@@ -691,9 +705,11 @@
             var clone=v.extras[i].clone;
             clone.style.transition=clone.getAttribute(VISUAL_OVERLAY)==='progress'?transition:textTransition;
         }
+        trace('frame-request','background='+backgroundEffect+' paired='+Boolean(bg));
         frame=requestAnimationFrame(function(){
             frame=undefined;
             if(visualOverlay!==v || stopped)return;
+            trace('frame-start');
             try {
                 var incomingCover=waitingImage;
                 if(incomingCover)incomingCover.removeAttribute(WAIT);
@@ -722,6 +738,12 @@
                     queueEffect(v,incomingCover,coverEffect,'incoming');
                 }
                 startEffects(v);
+                trace('effects-started');
+                var rect=parts.bg.getBoundingClientRect();
+                trace('render-surfaces','width='+Math.round(rect.width)+' height='+Math.round(rect.height)+
+                    ' dpr='+Math.round((window.devicePixelRatio||1)*100)+
+                    ' backgrounds='+document.querySelectorAll('['+VISUAL_OVERLAY+'="background"]').length+
+                    ' canvases='+document.querySelectorAll('['+OVERLAY+']').length);
                 if(old && coverEffect==='crossfade')old.style.opacity='0';
                 clearTimeout(fadeTimer);
                 fadeTimer=setTimeout(function(){if(visualOverlay===v)removeOverlay();},duration+100);
@@ -767,6 +789,7 @@
         }
         function complete(){
             if(!current())return;
+            trace(url?'background-ready':'cover-ready','width='+img.naturalWidth+' height='+img.naturalHeight);
             var callback=ready;
             cleanup();
             callback();
@@ -774,6 +797,7 @@
         function loaded(){
             if(!current() || decoding || !img.complete)return;
             if(!img.naturalWidth || !img.naturalHeight){failed();return;}
+            trace(url?'background-decode-start':'cover-decode-start','width='+img.naturalWidth+' height='+img.naturalHeight);
             decoding=true;
             img.removeEventListener('load',loaded);
             if(typeof img.decode==='function'){
@@ -792,6 +816,7 @@
         var needsBackground=bgUrl && (!previous || previous.visual.bgUrl!==bgUrl);
         var remaining=needsBackground?2:1;
         pending={token:token};
+        trace('readiness-start','background='+Boolean(needsBackground));
         function ready(){
             if(stopped || token!==serial)return;
             if(--remaining===0)finish(img,url,token);
