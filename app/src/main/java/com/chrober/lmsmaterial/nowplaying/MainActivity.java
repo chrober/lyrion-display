@@ -1070,6 +1070,21 @@ public final class MainActivity extends Activity {
         browserServer = trustedServer;
         browserReady = false;
         browser = new WebView(this);
+        Log.i("LyrionRenderTrace", "device=" + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT
+                + " os=" + Build.VERSION.RELEASE);
+        if (Build.VERSION.SDK_INT >= 26) {
+            android.content.pm.PackageInfo provider = WebView.getCurrentWebViewPackage();
+            if (provider != null) Log.i("LyrionRenderTrace", "webview=" + provider.packageName
+                    + " version=" + provider.versionName);
+        }
+        browser.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                String value = message.message();
+                if (value != null && value.matches("LyrionRenderTrace: [a-z0-9= -]+"))
+                    Log.i("LyrionRenderTrace", value);
+                return true;
+            }
+        });
         browser.setBackgroundColor(BG);
         browser.setFocusable(false);
         browser.setFocusableInTouchMode(false);
@@ -1093,6 +1108,14 @@ public final class MainActivity extends Activity {
         // actual Material Skin page is verified. No raw HTTP error is exposed.
         root.addView(browser, 0, new FrameLayout.LayoutParams(-1, -1));
         browser.setWebViewClient(new WebViewClient() {
+            @android.annotation.TargetApi(26)
+            @Override public boolean onRenderProcessGone(WebView view,
+                    android.webkit.RenderProcessGoneDetail detail) {
+                Log.e("LyrionRenderTrace", "renderer-gone crash=" + detail.didCrash()
+                        + " priority=" + detail.rendererPriorityAtExit());
+                // Diagnostic only: preserve the existing default crash behavior.
+                return false;
+            }
             // Material Skin is view-only. Never let its page navigate the main
             // frame to another origin, including via a JavaScript redirect.
             @Override public boolean shouldOverrideUrlLoading(WebView view,
@@ -1506,6 +1529,7 @@ public final class MainActivity extends Activity {
         gearButton = null;
         if (old == null) return;
         old.stopLoading();
+        old.setWebChromeClient(null);
         old.setWebViewClient(null);
         if (old.getParent() instanceof ViewGroup)
             ((ViewGroup) old.getParent()).removeView(old);
