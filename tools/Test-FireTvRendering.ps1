@@ -10,6 +10,7 @@ param(
     [string]$ArtifactUrl,
     [long]$RunId = 46897180933,
     [switch]$Reference,
+    [ValidateSet('Standard','Native')][string]$Variant = 'Standard',
     [switch]$SingleRun,
     [ValidateRange(1,60)][int]$Switches = 20,
     [ValidateRange(3,30)][int]$IntervalSeconds = 6,
@@ -73,10 +74,9 @@ if (!$SingleRun) {
         $checksum = Get-Content -LiteralPath "$Apk.sha256" -TotalCount 1
         if ((Get-FileHash -LiteralPath $Apk -Algorithm SHA256).Hash -ne ($checksum -split '\s+')[0]) { throw 'APK checksum mismatch' }
     }
-    foreach ($referenceRun in @($false,$true)) {
-        $label = if ($referenceRun) { 'background-off' } else { 'background-on' }
-        $n = if ($referenceRun) { [Math]::Min(10,$Switches) } else { $Switches }
-        & $PSCommandPath -Adb $Adb -Device $Device -Server $Server -PlayerId $PlayerId -Apk $(if (!$referenceRun) {$Apk}) -Switches $n -IntervalSeconds $IntervalSeconds -OutputDirectory (Join-Path $root $label) -SingleRun -Reference:$referenceRun
+    foreach ($testVariant in @('Standard','Native')) {
+        $label = if ($testVariant -eq 'Native') { 'background-native' } else { 'background-standard' }
+        & $PSCommandPath -Adb $Adb -Device $Device -Server $Server -PlayerId $PlayerId -Apk $(if ($testVariant -eq 'Standard') {$Apk}) -Switches ([Math]::Min(10,$Switches)) -IntervalSeconds $IntervalSeconds -OutputDirectory (Join-Path $root $label) -SingleRun -Variant $testVariant
     }
     Compress-Archive -Path (Join-Path $root '*') -DestinationPath "$root.zip" -Force
     Write-Host "Combined diagnostics: $root.zip"
@@ -112,7 +112,9 @@ try {
     $log = Start-Process -FilePath $Adb -ArgumentList @('-s',$Device,'logcat','-b','all','-v','threadtime','-T','1') -RedirectStandardOutput (Join-Path $OutputDirectory 'logcat.txt') -RedirectStandardError (Join-Path $OutputDirectory 'logcat-stderr.txt') -PassThru -WindowStyle Hidden
     DeviceCommand shell am force-stop $Package
     $background = (-not $Reference.IsPresent).ToString().ToLowerInvariant()
-    DeviceCommand shell am start -n "$Package/.MainActivity" --ez diagnostic_background $background | Out-Host
+    $animate = ($Variant -ne 'Native').ToString().ToLowerInvariant()
+    DeviceCommand shell am start -n "$Package/.MainActivity" --ez diagnostic_background $background --ez diagnostic_animate $animate --es diagnostic_background_mode sync | Out-Host
+    Mark "variant=$Variant background=$background animate=$animate"
     Start-Sleep -Seconds 8
     $baseline = AppPid
     if (!$baseline) { throw 'App did not start' }
@@ -142,7 +144,7 @@ try {
         }
         if ($log.HasExited) { throw 'Logcat capture stopped unexpectedly' }
     }
-    if ($current -eq $baseline -and !(Select-String -Path (Join-Path $OutputDirectory 'logcat.txt') -Pattern 'LyrionRenderTrace: artwork-ready' -Quiet)) {
+    if ($Variant -ne 'Native' -and $current -eq $baseline -and !(Select-String -Path (Join-Path $OutputDirectory 'logcat.txt') -Pattern 'LyrionRenderTrace: artwork-ready' -Quiet)) {
         Mark 'INVALID TEST: no artwork readiness events observed'
     }
     Mark 'Switch loop finished'
