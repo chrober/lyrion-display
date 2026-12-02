@@ -940,10 +940,11 @@ public final class MainActivity extends Activity {
                 : prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true);
     }
     private boolean diagnosticAnimate() {
-        return diagnosticRun() || prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true);
+        return diagnosticRun() ? getIntent().getBooleanExtra("diagnostic_animate", true)
+                : prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true);
     }
     private String backgroundTransitionMode() {
-        if (diagnosticRun()) return "crossfade";
+        if (diagnosticRun()) return "sync".equals(getIntent().getStringExtra("diagnostic_background_mode")) ? "sync" : "crossfade";
         String saved = prefs.getString(KEY_BACKGROUND_TRANSITION, "sync");
         String normalized = CoverTransition.normalizeMode(saved);
         if (!normalized.equals(saved))
