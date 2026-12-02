@@ -97,7 +97,8 @@
         overlay = null;
         clearBackgroundHold();
         clearVisualOverlay();
-        trace('cleanup-end');
+        trace('cleanup-end','backgrounds='+document.querySelectorAll('['+VISUAL_OVERLAY+'="background"]').length+
+            ' canvases='+document.querySelectorAll('['+OVERLAY+']').length);
     }
     function disable(reason) {
         if (stopped) return;
@@ -738,6 +739,11 @@
                 }
                 startEffects(v);
                 trace('effects-started');
+                var rect=parts.bg.getBoundingClientRect();
+                trace('render-surfaces','width='+Math.round(rect.width)+' height='+Math.round(rect.height)+
+                    ' dpr='+Math.round((window.devicePixelRatio||1)*100)+
+                    ' backgrounds='+document.querySelectorAll('['+VISUAL_OVERLAY+'="background"]').length+
+                    ' canvases='+document.querySelectorAll('['+OVERLAY+']').length);
                 if(old && coverEffect==='crossfade')old.style.opacity='0';
                 clearTimeout(fadeTimer);
                 fadeTimer=setTimeout(function(){if(visualOverlay===v)removeOverlay();},duration+100);
