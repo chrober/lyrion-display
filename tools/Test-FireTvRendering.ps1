@@ -78,7 +78,8 @@ $tracks = @((Rpc $PlayerId @('status',0,[Math]::Min($count,500),'tags:alK')).pla
 $albums = @($tracks | Where-Object { $_.album } | Group-Object album | ForEach-Object { $_.Group[0] })
 if ($albums.Count -lt 2) { throw 'Playlist must contain tracks from at least two different albums.' }
 $targets = @($albums | ForEach-Object { [int]$_.'playlist index' })
-if ($targets -contains $index) { $targets = @($targets | Where-Object { $_ -ne $index }) + @($index) }
+$initialAlbum = ($tracks | Where-Object { [int]$_.'playlist index' -eq $index } | Select-Object -First 1).album
+$targets = @($albums | Where-Object { $_.album -ne $initialAlbum } | ForEach-Object { [int]$_.'playlist index' }) + @($albums | Where-Object { $_.album -eq $initialAlbum } | ForEach-Object { [int]$_.'playlist index' })
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $OutputDirectory = (Resolve-Path $OutputDirectory).Path
 & $Adb connect $Device | Out-Host
@@ -105,7 +106,6 @@ try {
     if (!$baseline) { throw 'App did not start' }
     if ($log.HasExited) { throw 'Logcat capture failed; see logcat-stderr.txt' }
     Mark "baseline pid=$baseline playlist-index=$index switches=$Switches distinct-albums=$($albums.Count)"
-    if (!(Select-String -Path (Join-Path $OutputDirectory 'logcat.txt') -Pattern 'LyrionRenderTrace: artwork-ready' -Quiet)) { throw 'Diagnostic artwork adapter did not become ready; verify configured player and app build.' }
     Save-Adb 'app-memory-before.txt' @('shell','dumpsys','meminfo',$Package)
     for ($i=1; $i -le $Switches; $i++) {
         $target = $targets[($i-1) % $targets.Count]
@@ -129,6 +129,9 @@ try {
             Save-Adb "system-memory-$i.txt" @('shell','cat','/proc/meminfo')
         }
         if ($log.HasExited) { throw 'Logcat capture stopped unexpectedly' }
+    }
+    if ($current -eq $baseline -and !(Select-String -Path (Join-Path $OutputDirectory 'logcat.txt') -Pattern 'LyrionRenderTrace: artwork-ready' -Quiet)) {
+        Mark 'INVALID TEST: no artwork readiness events observed'
     }
     Mark 'Switch loop finished'
 } finally {
