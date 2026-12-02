@@ -8,7 +8,7 @@ param(
     [string]$PlayerId,
     [string]$Apk,
     [string]$ArtifactUrl,
-    [long]$RunId = 46897180933,
+    [long]$RunId = 46900877078,
     [switch]$Reference,
     [ValidateSet('Standard','Native')][string]$Variant = 'Standard',
     [switch]$SingleRun,
