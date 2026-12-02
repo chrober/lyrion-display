@@ -931,7 +931,19 @@ public final class MainActivity extends Activity {
     }
 
     /** Return with persisted options, preserving the last valid connection. */
+    // Diagnostic branch only: transient launch overrides, never persisted.
+    private boolean diagnosticRun() {
+        return getIntent() != null && getIntent().hasExtra("diagnostic_background");
+    }
+    private boolean diagnosticBackground() {
+        return diagnosticRun() ? getIntent().getBooleanExtra("diagnostic_background", true)
+                : prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true);
+    }
+    private boolean diagnosticAnimate() {
+        return diagnosticRun() || prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true);
+    }
     private String backgroundTransitionMode() {
+        if (diagnosticRun()) return "crossfade";
         String saved = prefs.getString(KEY_BACKGROUND_TRANSITION, "sync");
         String normalized = CoverTransition.normalizeMode(saved);
         if (!normalized.equals(saved))
@@ -940,14 +952,17 @@ public final class MainActivity extends Activity {
     }
 
     private String coverTransitionMode() {
+        if (diagnosticRun()) return "crossfade";
         return CoverTransition.normalizeCoverMode(prefs.getString(KEY_COVER_TRANSITION, "crossfade"));
     }
 
     private String trackTextTransitionMode() {
+        if (diagnosticRun()) return "crossfade";
         return CoverTransition.normalizeTextMode(prefs.getString(KEY_TRACK_TEXT_TRANSITION, "crossfade"));
     }
 
     private int transitionDuration() {
+        if (diagnosticRun()) return 1500;
         return CoverTransition.normalizeDuration(prefs.getInt(KEY_TRANSITION_DURATION, CoverTransition.DEFAULT_DURATION_MS));
     }
 
@@ -1003,7 +1018,7 @@ public final class MainActivity extends Activity {
             if (action == NowPlayingReturnPolicy.Action.REUSE) {
                 displayLoading.setVisibility(View.GONE);
                 CoverTransition.configure(this, browser, backgroundTransitionMode(), trackTextTransitionMode(), coverTransitionMode(), transitionDuration(),
-                        prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
+                        diagnosticAnimate());
             } else if (action == NowPlayingReturnPolicy.Action.APPLY_OPTIONS) {
                 // CSS-only changes take effect in place. Material's own
                 // origin-local preference changes can request one reload.
