@@ -224,7 +224,11 @@ public final class CoverTransitionSmokeTest {
         }
 
         void await(String script, String expected) throws Exception {
-            long deadline = SystemClock.elapsedRealtime() + 8000;
+            await(script, expected, 8000);
+        }
+
+        void await(String script, String expected, long timeoutMs) throws Exception {
+            long deadline = SystemClock.elapsedRealtime() + timeoutMs;
             String value;
             do {
                 value = eval(script);
@@ -528,7 +532,9 @@ public final class CoverTransitionSmokeTest {
                         failure.equals("background") ? "/missing.png" :
                                 failure.equals("timeout") ? "/background.png" : "/fast.png", "Failed track");
                 if (failure.equals("timeout")) f.await(MASKED, "true");
-                f.await(STATUS, failure.equals("timeout") ? "\"load-timeout\"" : "\"decode-fallback\"");
+                // Allow the production eight-second timeout plus emulator scheduling margin.
+                f.await(STATUS, failure.equals("timeout") ? "\"load-timeout\"" : "\"decode-fallback\"",
+                        failure.equals("timeout") ? 15000 : 8000);
                 f.assertClean();
                 assertEquals("\"visible\"", f.eval("getComputedStyle(document.getElementById('np-track-info')).visibility"));
                 assertEquals("\"Failed track\"", f.eval("document.querySelector('#np-track-info .np-title').textContent"));
