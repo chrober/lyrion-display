@@ -7,6 +7,7 @@ param(
     [string]$PlayerName = 'Wohnzimmer',
     [string]$PlayerId,
     [string]$Apk,
+    [string]$ArtifactUrl,
     [switch]$Reference,
     [switch]$SingleRun,
     [ValidateRange(1,60)][int]$Switches = 20,
@@ -50,6 +51,16 @@ if (!$PlayerId) {
 if (!($players | Where-Object { $_.playerid -eq $PlayerId })) { throw 'Unknown player ID' }
 if (!$SingleRun) {
     $root = $OutputDirectory
+    if (!$Apk -and $ArtifactUrl) {
+        $download = Join-Path ([System.IO.Path]::GetTempPath()) ('lyrion-diagnostic-' + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $download | Out-Null
+        Invoke-WebRequest -UseBasicParsing -Uri $ArtifactUrl -OutFile (Join-Path $download 'artifact.zip')
+        Expand-Archive (Join-Path $download 'artifact.zip') (Join-Path $download 'apk')
+        $files = @(Get-ChildItem (Join-Path $download 'apk') -Recurse -Filter '*.apk')
+        if ($files.Count -ne 1) { throw 'Expected exactly one diagnostic APK' }
+        $Apk = $files[0].FullName
+    }
+    if (!$Apk) { throw 'Specify -Apk or -ArtifactUrl for the diagnostic build.' }
     foreach ($referenceRun in @($false,$true)) {
         $label = if ($referenceRun) { 'background-off' } else { 'background-on' }
         $n = if ($referenceRun) { [Math]::Min(10,$Switches) } else { $Switches }
@@ -63,6 +74,11 @@ $initial = Rpc $PlayerId @('status','-',1)
 $count = [int]$initial.playlist_tracks
 if ($count -lt 2) { throw 'The selected player needs an existing playlist with at least two tracks, preferably from different albums.' }
 $index = [int]$initial.playlist_cur_index
+$tracks = @((Rpc $PlayerId @('status',0,[Math]::Min($count,500),'tags:alK')).playlist_loop)
+$albums = @($tracks | Where-Object { $_.album } | Group-Object album | ForEach-Object { $_.Group[0] })
+if ($albums.Count -lt 2) { throw 'Playlist must contain tracks from at least two different albums.' }
+$targets = @($albums | ForEach-Object { [int]$_.'playlist index' })
+if ($targets -contains $index) { $targets = @($targets | Where-Object { $_ -ne $index }) + @($index) }
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $OutputDirectory = (Resolve-Path $OutputDirectory).Path
 & $Adb connect $Device | Out-Host
@@ -82,21 +98,26 @@ try {
     # Preserve the existing log buffers; stream only new output.
     $log = Start-Process -FilePath $Adb -ArgumentList @('-s',$Device,'logcat','-b','all','-v','threadtime','-T','1') -RedirectStandardOutput (Join-Path $OutputDirectory 'logcat.txt') -RedirectStandardError (Join-Path $OutputDirectory 'logcat-stderr.txt') -PassThru -WindowStyle Hidden
     DeviceCommand shell am force-stop $Package
-    DeviceCommand shell am start -n "$Package/.MainActivity" --ez diagnostic_background ($Reference.IsPresent -eq $false).ToString().ToLowerInvariant() | Out-Host
+    $background = (-not $Reference.IsPresent).ToString().ToLowerInvariant()
+    DeviceCommand shell am start -n "$Package/.MainActivity" --ez diagnostic_background $background | Out-Host
     Start-Sleep -Seconds 8
     $baseline = AppPid
     if (!$baseline) { throw 'App did not start' }
     if ($log.HasExited) { throw 'Logcat capture failed; see logcat-stderr.txt' }
-    Mark "baseline pid=$baseline playlist-index=$index switches=$Switches"
+    Mark "baseline pid=$baseline playlist-index=$index switches=$Switches distinct-albums=$($albums.Count)"
+    if (!(Select-String -Path (Join-Path $OutputDirectory 'logcat.txt') -Pattern 'LyrionRenderTrace: artwork-ready' -Quiet)) { throw 'Diagnostic artwork adapter did not become ready; verify configured player and app build.' }
     Save-Adb 'app-memory-before.txt' @('shell','dumpsys','meminfo',$Package)
     for ($i=1; $i -le $Switches; $i++) {
-        $target = ($index+$i) % $count
+        $target = $targets[($i-1) % $targets.Count]
         Mark "switch=$i target-index=$target"
         $null = Rpc $PlayerId @('playlist','index',$target)
         $deadline = (Get-Date).AddSeconds($IntervalSeconds)
         do {
             Start-Sleep -Milliseconds 750
             $current = AppPid
+            if (Select-String -Path (Join-Path $OutputDirectory 'logcat.txt') -Pattern 'LyrionRenderTrace.*renderer-gone' -Quiet) {
+                Mark 'RENDERER EXIT'; $current = ''; break
+            }
             if ($current -ne $baseline) {
                 Mark "PROCESS EXIT OR RESTART: original=$baseline current=$current"
                 break
