@@ -176,9 +176,9 @@ published upstream APK and the F-Droid source build use matching toolchains
 and pass a fresh signature comparison. No release has been changed or
 published by this experiment.
 
-## Build expectations
+## Build expectations for the historical disabled v0.3.0 recipe
 
-- `gradle/wrapper/gradle-wrapper.properties` pins Gradle **9.9.1** for F-Droid's
+- The pinned v0.3.0 source's `gradle/wrapper/gradle-wrapper.properties` pins Gradle **9.9.1** for F-Droid's
   `gradlew-fdroid`. We do not bundle any wrapper JAR or fetched Gradle binary.
 - Android Gradle Plugin **9.5.1**, JDK **17**, Android SDK platform 35.
 - The release APK must be unsigned when no `ANDROID_KEYSTORE_PATH` is set;

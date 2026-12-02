@@ -104,7 +104,7 @@ This is an **unofficial companion project**, not an official Lyrion or Material 
 
 ## Building from source
 
-Use JDK 25, Gradle 9.9.1, and Android SDK platform 35/build tools 35.0.0:
+Use JDK 25, Gradle 9.9.3, and Android SDK platform 35/build tools 35.0.0:
 
 ```sh
 gradle :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
