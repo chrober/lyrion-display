@@ -1267,7 +1267,7 @@ public final class MainActivity extends Activity {
                 prefs.getBoolean(KEY_SHOW_CLOCK, false),
                 prefs.getBoolean(KEY_SHOW_PLAYER_NAME, false),
                 prefs.getBoolean(KEY_SHOW_TRACK_NUMBER, false),
-                prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true),
+                diagnosticBackground(),
                 prefs.getBoolean(KEY_SHOW_ARTIST_CONTEXT, true));
     }
 
@@ -1369,7 +1369,7 @@ public final class MainActivity extends Activity {
         scheduleDisplayDiagnostics(2500);
         // Optional enhancement: never make startup readiness depend on artwork.
         CoverTransition.configure(this, view, backgroundTransitionMode(), trackTextTransitionMode(), coverTransitionMode(), transitionDuration(),
-                prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
+                diagnosticAnimate());
     }
 
     private void materialProbeFailed(MaterialSkinProbe.Result result) {
