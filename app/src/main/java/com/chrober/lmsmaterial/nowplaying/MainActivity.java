@@ -931,7 +931,20 @@ public final class MainActivity extends Activity {
     }
 
     /** Return with persisted options, preserving the last valid connection. */
+    // Diagnostic branch only: transient launch overrides, never persisted.
+    private boolean diagnosticRun() {
+        return getIntent() != null && getIntent().hasExtra("diagnostic_background");
+    }
+    private boolean diagnosticBackground() {
+        return diagnosticRun() ? getIntent().getBooleanExtra("diagnostic_background", true)
+                : prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true);
+    }
+    private boolean diagnosticAnimate() {
+        return diagnosticRun() ? getIntent().getBooleanExtra("diagnostic_animate", true)
+                : prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true);
+    }
     private String backgroundTransitionMode() {
+        if (diagnosticRun()) return "sync".equals(getIntent().getStringExtra("diagnostic_background_mode")) ? "sync" : "crossfade";
         String saved = prefs.getString(KEY_BACKGROUND_TRANSITION, "sync");
         String normalized = CoverTransition.normalizeMode(saved);
         if (!normalized.equals(saved))
@@ -940,14 +953,17 @@ public final class MainActivity extends Activity {
     }
 
     private String coverTransitionMode() {
+        if (diagnosticRun()) return "crossfade";
         return CoverTransition.normalizeCoverMode(prefs.getString(KEY_COVER_TRANSITION, "crossfade"));
     }
 
     private String trackTextTransitionMode() {
+        if (diagnosticRun()) return "crossfade";
         return CoverTransition.normalizeTextMode(prefs.getString(KEY_TRACK_TEXT_TRANSITION, "crossfade"));
     }
 
     private int transitionDuration() {
+        if (diagnosticRun()) return 1500;
         return CoverTransition.normalizeDuration(prefs.getInt(KEY_TRANSITION_DURATION, CoverTransition.DEFAULT_DURATION_MS));
     }
 
@@ -1003,7 +1019,7 @@ public final class MainActivity extends Activity {
             if (action == NowPlayingReturnPolicy.Action.REUSE) {
                 displayLoading.setVisibility(View.GONE);
                 CoverTransition.configure(this, browser, backgroundTransitionMode(), trackTextTransitionMode(), coverTransitionMode(), transitionDuration(),
-                        prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
+                        diagnosticAnimate());
             } else if (action == NowPlayingReturnPolicy.Action.APPLY_OPTIONS) {
                 // CSS-only changes take effect in place. Material's own
                 // origin-local preference changes can request one reload.
@@ -1070,6 +1086,21 @@ public final class MainActivity extends Activity {
         browserServer = trustedServer;
         browserReady = false;
         browser = new WebView(this);
+        Log.i("LyrionRenderTrace", "device=" + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT
+                + " os=" + Build.VERSION.RELEASE);
+        if (Build.VERSION.SDK_INT >= 26) {
+            android.content.pm.PackageInfo provider = WebView.getCurrentWebViewPackage();
+            if (provider != null) Log.i("LyrionRenderTrace", "webview=" + provider.packageName
+                    + " version=" + provider.versionName);
+        }
+        browser.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                String value = message.message();
+                if (value != null && value.matches("LyrionRenderTrace: [a-z0-9= -]+"))
+                    Log.i("LyrionRenderTrace", value);
+                return true;
+            }
+        });
         browser.setBackgroundColor(BG);
         browser.setFocusable(false);
         browser.setFocusableInTouchMode(false);
@@ -1093,6 +1124,14 @@ public final class MainActivity extends Activity {
         // actual Material Skin page is verified. No raw HTTP error is exposed.
         root.addView(browser, 0, new FrameLayout.LayoutParams(-1, -1));
         browser.setWebViewClient(new WebViewClient() {
+            @android.annotation.TargetApi(26)
+            @Override public boolean onRenderProcessGone(WebView view,
+                    android.webkit.RenderProcessGoneDetail detail) {
+                Log.e("LyrionRenderTrace", "renderer-gone crash=" + detail.didCrash()
+                        + " priority=" + detail.rendererPriorityAtExit());
+                // Diagnostic only: preserve the existing default crash behavior.
+                return false;
+            }
             // Material Skin is view-only. Never let its page navigate the main
             // frame to another origin, including via a JavaScript redirect.
             @Override public boolean shouldOverrideUrlLoading(WebView view,
@@ -1229,7 +1268,7 @@ public final class MainActivity extends Activity {
                 prefs.getBoolean(KEY_SHOW_CLOCK, false),
                 prefs.getBoolean(KEY_SHOW_PLAYER_NAME, false),
                 prefs.getBoolean(KEY_SHOW_TRACK_NUMBER, false),
-                prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true),
+                diagnosticBackground(),
                 prefs.getBoolean(KEY_SHOW_ARTIST_CONTEXT, true));
     }
 
@@ -1331,7 +1370,7 @@ public final class MainActivity extends Activity {
         scheduleDisplayDiagnostics(2500);
         // Optional enhancement: never make startup readiness depend on artwork.
         CoverTransition.configure(this, view, backgroundTransitionMode(), trackTextTransitionMode(), coverTransitionMode(), transitionDuration(),
-                prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
+                diagnosticAnimate());
     }
 
     private void materialProbeFailed(MaterialSkinProbe.Result result) {
@@ -1506,6 +1545,7 @@ public final class MainActivity extends Activity {
         gearButton = null;
         if (old == null) return;
         old.stopLoading();
+        old.setWebChromeClient(null);
         old.setWebViewClient(null);
         if (old.getParent() instanceof ViewGroup)
             ((ViewGroup) old.getParent()).removeView(old);
