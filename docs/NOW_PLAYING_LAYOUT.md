@@ -21,7 +21,10 @@ When playback progress is off:
   width, cover size and dependent top padding. The size reaches the
   available height at the manually accepted 895x518 and 1392x928
   viewports. On newer engines the column is capped at 70vw and preserves
-  at least 240px for text where the original 50vw layout allows it.
+  at least 240px and half the viewport height as horizontal text space
+  (before the native 16px right border), where the original 50vw layout
+  allows it. The additional aspect-ratio-sensitive cap avoids a verified
+  long-metadata clipping regression at 1024x768 with the toolbar enabled.
 - Wide landscape keeps the native cover dimensions and adjusts the
   text column to the remaining space.
 - Portrait uses the existing square cover, retaining the native width
