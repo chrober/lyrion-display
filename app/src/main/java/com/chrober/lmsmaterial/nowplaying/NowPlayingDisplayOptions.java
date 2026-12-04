@@ -168,10 +168,12 @@ final class NowPlayingDisplayOptions {
 
         // On newer WebViews, cap the cover column to 70% of the width and
         // preserve at least 240px of text width when the viewport permits it.
-        // At the two manually accepted aspect ratios the cap does not bind.
+        // Also retain half the viewport height as horizontal text space where
+        // possible. This protects narrow landscape views with wrapped text,
+        // while keeping the two manually accepted cover dimensions.
         css.append("@supports (width:min(10px,5vw)) and (width:max(10px,5vw)){")
            .append(regularLandscape)
-           .append("{--np-image-landscape-height:min(var(--np-landscape-item-height),70vw,max(50vw,calc(100vw - 256px)))!important;}")
+           .append("{--np-image-landscape-height:min(var(--np-landscape-item-height),70vw,max(50vw,calc(100vw - 256px)),max(50vw,calc(100vw - var(--100vh)*0.5)))!important;}")
            // Portrait needs a separate size and text-area calculation.
            // Retain a substantial text area; do not just grow the cover to
            // the full display height. Old WebViews keep native portrait sizing.
