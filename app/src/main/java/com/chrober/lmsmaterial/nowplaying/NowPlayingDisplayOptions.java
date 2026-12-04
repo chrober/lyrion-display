@@ -126,9 +126,8 @@ final class NowPlayingDisplayOptions {
 
     /**
      * Keep Material's layout and its own cover/metadata elements. The regular
-     * landscape and portrait views reserve vertical space for the controls
-     * even after the progress elements are hidden. Wide landscape already
-     * places those controls beside the artwork.
+     * landscape view reserves vertical space for the controls even after
+     * the progress elements are hidden. Other layouts keep native sizing.
      */
     private static void appendHiddenProgressLayout(StringBuilder css, boolean showMetadata) {
         final String regularLandscape =
@@ -149,40 +148,18 @@ final class NowPlayingDisplayOptions {
             css.append("#np-page .np-controls,#np-page .np-controls-wide{display:none!important;}");
         }
 
-        // In wide landscape the cover already uses its own height/width.
-        // Only free the text column from the unused controls reservation.
-        css.append("#np-page .np-details-landscape-wide{height:calc(var(--100vh) - var(--main-toolbar-height) - var(--bottom-pad) - var(--lyrion-controls-reserve)")
-           .append(showMetadata ? " - 32px" : "").append(")!important;}");
-
-        // All four original overrides are needed. Scope the variables to
-        // regular landscape so that wide landscape keeps its native geometry.
-        // Recompute the dependent top padding in the same CSS scope.
-        // The calc/media-query fallback does not require CSS min()/max().
-        css.append(regularLandscape).append("{")
-           .append("--np-landscape-item-height:calc(var(--100vh) - var(--main-toolbar-height) - var(--bottom-pad) - var(--lyrion-controls-reserve))!important;")
-           .append("--np-image-landscape-height:50vw!important;")
-           .append("--np-image-landscape-size:calc(var(--np-image-landscape-height) - var(--np-image-border)*2)!important;")
-           .append("--np-landscape-top-pad:calc((var(--np-landscape-item-height) - var(--np-image-landscape-size))/2)!important;}")
-           .append("@media(min-aspect-ratio:10/7){").append(regularLandscape)
-           .append("{--np-image-landscape-height:var(--np-landscape-item-height)!important;}}");
-
-        // On newer WebViews, cap the cover column to 70% of the width and
-        // preserve at least 240px of text width when the viewport permits it.
-        // Also retain half the viewport height as horizontal text space where
-        // possible. This protects narrow landscape views with wrapped text,
-        // while keeping the two manually accepted cover dimensions.
+        // Wide landscape already uses the available cover height. Leave
+        // both wide and portrait geometry entirely to Material Skin.
+        // On regular landscape only, replace the fixed native controls
+        // reservation and the 50vw cover limit. Retain enough text width
+        // to avoid the verified 4:3 wrapping regression. Engines without
+        // CSS min()/max() keep their original native geometry.
         css.append("@supports (width:min(10px,5vw)) and (width:max(10px,5vw)){")
-           .append(regularLandscape)
-           .append("{--np-image-landscape-height:min(var(--np-landscape-item-height),70vw,max(50vw,calc(100vw - 256px)),max(50vw,calc(100vw - var(--100vh)*0.5)))!important;}")
-           // Portrait needs a separate size and text-area calculation.
-           // Retain a substantial text area; do not just grow the cover to
-           // the full display height. Old WebViews keep native portrait sizing.
-           .append("#np-page{--np-portrait-image-size:min(calc(100vw - var(--np-image-border)*2),")
-           .append("calc(var(--100vh) - var(--main-toolbar-height) - var(--bottom-pad) - var(--lyrion-controls-reserve) - 220px - var(--np-image-border)*2),")
-           .append("calc((var(--100vh) - var(--main-toolbar-height) - var(--bottom-pad) - var(--lyrion-controls-reserve))*0.75))!important;}")
-           .append("#np-page .np-portrait-track-info{")
-           .append("top:calc(var(--main-toolbar-height) + var(--np-portrait-image-size) + var(--np-image-border)*2 + 16px)!important;")
-           .append("bottom:calc(var(--bottom-pad) + var(--lyrion-controls-reserve))!important;height:auto!important;}")
-           .append("}");
+           .append(regularLandscape).append("{")
+           .append("--np-landscape-item-height:calc(var(--100vh) - var(--main-toolbar-height) - var(--bottom-pad) - var(--lyrion-controls-reserve))!important;")
+           .append("--np-image-landscape-height:min(var(--np-landscape-item-height),max(50vw,calc(100vw - max(256px,var(--100vh)*0.5))))!important;")
+           .append("--np-image-landscape-size:calc(var(--np-image-landscape-height) - var(--np-image-border)*2)!important;")
+           .append("--np-landscape-top-pad:calc((var(--np-landscape-item-height) - var(--np-image-landscape-size))/2)!important;")
+           .append("}}");
     }
 }
