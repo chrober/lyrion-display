@@ -19,6 +19,7 @@ final class NowPlayingDisplayOptions {
             boolean showPlayerName, boolean showTrackNumber, boolean showBackgroundImage,
             boolean showArtistContext) {
         StringBuilder css = new StringBuilder();
+        StringBuilder layoutCss = new StringBuilder();
         if (!showProgress) {
             // Hide progress independently of the technical/queue row.
             // Reclaim its reserved space only on the expanded Now Playing page.
@@ -27,7 +28,7 @@ final class NowPlayingDisplayOptions {
                .append(".np-controls .np-pos,")
                .append(".np-controls .np-duration,")
                .append(".np-controls #pos-slider{display:none!important;}");
-            appendHiddenProgressLayout(css, showTechnicalInfo || showPlaylistPosition);
+            appendHiddenProgressLayout(layoutCss, showTechnicalInfo || showPlaylistPosition);
         }
         if (!showPlaylistPosition) {
             if (showTechnicalInfo) {
@@ -116,7 +117,9 @@ final class NowPlayingDisplayOptions {
                 "var style=document.getElementById('lyrion-display-options');" +
                 "if(!style){style=document.createElement('style');" +
                 "style.id='lyrion-display-options';document.head.appendChild(style);}" +
-                "style.textContent='" + css + "';" +
+                "style.textContent='" + css + "'+" +
+                "(typeof LMS_MATERIAL_REVISION!=='undefined'&&LMS_MATERIAL_REVISION==='6.5.0'?" +
+                "'" + layoutCss + "':'');" +
                 clockSetup +
                 "return 'ready';}catch(e){return 'missing';}})()";
     }
@@ -145,6 +148,11 @@ final class NowPlayingDisplayOptions {
         } else {
             css.append("#np-page .np-controls,#np-page .np-controls-wide{display:none!important;}");
         }
+
+        // In wide landscape the cover already uses its own height/width.
+        // Only free the text column from the unused controls reservation.
+        css.append("#np-page .np-details-landscape-wide{height:calc(var(--100vh) - var(--main-toolbar-height) - var(--bottom-pad) - var(--lyrion-controls-reserve)")
+           .append(showMetadata ? " - 32px" : "").append(")!important;}");
 
         // All four original overrides are needed. Scope the variables to
         // regular landscape so that wide landscape keeps its native geometry.
