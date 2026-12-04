@@ -144,4 +144,36 @@ public class NowPlayingDisplayOptionsTest {
         assertTrue(script.contains("if(localStorage.getItem(clockKey)!==clockWanted){"));
         assertTrue(script.contains("localStorage.setItem(clockKey,clockWanted);changed=true;"));
     }
+
+    @Test public void hiddenProgressReclaimsSpaceOnlyWhenMaterialLayoutIsKnown() {
+        String hidden = NowPlayingDisplayOptions.script(0, false, false, false,
+                false, false, false, true, true);
+        assertTrue(hidden.contains("LMS_MATERIAL_REVISION==='6.5.0'"));
+        assertTrue(hidden.contains("#np-page .np-controls,#np-page .np-controls-wide{display:none!important;}"));
+        assertTrue(hidden.contains("--lyrion-controls-reserve:0px"));
+        assertTrue(hidden.contains(".np-image-landscape:not(.np-image-landscape-wide)"));
+        assertTrue(hidden.contains("--np-landscape-item-height:calc("));
+        assertTrue(hidden.contains("--np-image-landscape-height:"));
+        assertTrue(hidden.contains("--np-image-landscape-size:"));
+        assertTrue(hidden.contains("--np-portrait-image-size:"));
+        assertTrue(hidden.contains("--np-landscape-top-pad:"));
+        assertFalse(hidden.contains(":has("));
+        String visible = NowPlayingDisplayOptions.script(0, true, false, false,
+                false, false, false, true, true);
+        assertFalse(visible.contains("--lyrion-controls-reserve"));
+    }
+
+    @Test public void hiddenProgressPreservesEitherMetadataSetting() {
+        for (boolean tech : new boolean[]{false, true}) {
+            for (boolean queue : new boolean[]{false, true}) {
+                if (!tech && !queue) continue;
+                String script = NowPlayingDisplayOptions.script(0, false, tech, queue,
+                        false, false, false, true, true);
+                assertTrue(script.contains("--lyrion-controls-reserve:40px"));
+                assertTrue(script.contains(".np-controls>.flex:not(.np-tech)"));
+                assertTrue(script.contains(".np-controls-wide>.flex:not(.np-tech)"));
+                assertFalse(script.contains("#np-page .np-controls,#np-page .np-controls-wide{display:none"));
+            }
+        }
+    }
 }
