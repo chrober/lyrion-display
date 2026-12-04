@@ -20,23 +20,21 @@ When playback progress is off:
 - Regular landscape overrides the native item height, cover-column
   width, cover size and dependent top padding. The size reaches the
   available height at the manually accepted 895x518 and 1392x928
-  viewports. On newer engines the column is capped at 70vw and preserves
+  viewports. On engines supporting CSS min()/max(), the column preserves
   at least 240px and half the viewport height as horizontal text space
   (before the native 16px right border), where the original 50vw layout
   allows it. The additional aspect-ratio-sensitive cap avoids a verified
   long-metadata clipping regression at 1024x768 with the toolbar enabled.
-- Wide landscape keeps the native cover dimensions and adjusts the
-  text column to the remaining space.
-- Portrait uses the existing square cover, retaining the native width
-  limit, a 220px text reserve and a 75% available-height cap. The
-  native text area uses the remaining height; the toolbar is accounted
-  for.
+- Wide landscape and portrait retain the exact native cover and track
+  information geometry. Only playback control visibility changes.
+  The native portrait layout may leave some unused space; we deliberately
+  do not replace its separate sizing policy.
 - No changes when playback progress is on beyond the existing independent
   display options. No new settings, runtime measurement or resize listeners.
 - Layout overrides are restricted to Material revision 6.5.0; unknown
   revisions retain the prior visibility-only adapter. Older engines
-  without CSS min()/max() retain native portrait sizing and use a
-  calc/media-query landscape fallback. No :has() dependency.
+  without CSS min()/max() retain native geometry and only hide controls.
+  No :has() dependency.
 
 ## Reproduce the browser matrix
 
