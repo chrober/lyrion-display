@@ -155,7 +155,9 @@ public class NowPlayingDisplayOptionsTest {
         assertTrue(hidden.contains("--np-landscape-item-height:calc("));
         assertTrue(hidden.contains("--np-image-landscape-height:"));
         assertTrue(hidden.contains("--np-image-landscape-size:"));
-        assertTrue(hidden.contains("--np-portrait-image-size:"));
+        assertFalse(hidden.contains("--np-portrait-image-size:"));
+        assertFalse(hidden.contains("--np-image-landscape-wide-size:"));
+        assertFalse(hidden.contains("#np-page .np-details-landscape-wide{"));
         assertTrue(hidden.contains("--np-landscape-top-pad:"));
         assertFalse(hidden.contains(":has("));
         String visible = NowPlayingDisplayOptions.script(0, true, false, false,
