@@ -258,8 +258,11 @@ def check(metrics, baseline, flags, size, texts, queue_count=8, has_time=True):
     assert m["scrollX"] <= 1, "horizontal text clipping"
     if baseline:
         assert c["w"] >= baseline["cover"]["w"] - 1.1, "cover became smaller"
-        if "wide" in m["layout"]:
-            assert close(c["w"], baseline["cover"]["w"]), "wide cover size changed"
+        if m["layout"] != "np-image-landscape":
+            for element in ("cover", "container", "info"):
+                for dimension in ("x", "y", "w", "h"):
+                    assert close(m[element][dimension], baseline[element][dimension]), (
+                        f"native wide/portrait {element} {dimension} changed")
         if baseline["scrollY"] <= 1:
             assert m["scrollY"] <= 1, "new vertical text clipping"
     if size in [(895, 518), (1392, 928)] and not (tech or queue or toolbar):
