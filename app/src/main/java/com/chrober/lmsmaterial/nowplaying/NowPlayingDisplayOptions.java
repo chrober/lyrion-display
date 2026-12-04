@@ -19,15 +19,16 @@ final class NowPlayingDisplayOptions {
             boolean showPlayerName, boolean showTrackNumber, boolean showBackgroundImage,
             boolean showArtistContext) {
         StringBuilder css = new StringBuilder();
+        StringBuilder layoutCss = new StringBuilder();
         if (!showProgress) {
-            // Hide both elapsed/remaining times and the progress slider in
-            // expanded wide and regular layouts. Never hide the entire
-            // controls container: it also contains track/queue information.
+            // Hide progress independently of the technical/queue row.
+            // Reclaim its reserved space only on the expanded Now Playing page.
             css.append(".np-controls-wide .np-time-layout,")
                .append(".np-controls .np-time-layout,")
                .append(".np-controls .np-pos,")
                .append(".np-controls .np-duration,")
                .append(".np-controls #pos-slider{display:none!important;}");
+            appendHiddenProgressLayout(layoutCss, showTechnicalInfo || showPlaylistPosition);
         }
         if (!showPlaylistPosition) {
             if (showTechnicalInfo) {
@@ -116,8 +117,49 @@ final class NowPlayingDisplayOptions {
                 "var style=document.getElementById('lyrion-display-options');" +
                 "if(!style){style=document.createElement('style');" +
                 "style.id='lyrion-display-options';document.head.appendChild(style);}" +
-                "style.textContent='" + css + "';" +
+                "style.textContent='" + css + "'+" +
+                "(typeof LMS_MATERIAL_REVISION!=='undefined'&&LMS_MATERIAL_REVISION==='6.5.0'?" +
+                "'" + layoutCss + "':'');" +
                 clockSetup +
                 "return 'ready';}catch(e){return 'missing';}})()";
+    }
+
+    /**
+     * Keep Material's layout and its own cover/metadata elements. The regular
+     * landscape view reserves vertical space for the controls even after
+     * the progress elements are hidden. Other layouts keep native sizing.
+     */
+    private static void appendHiddenProgressLayout(StringBuilder css, boolean showMetadata) {
+        final String regularLandscape =
+                "#np-page .np-image-landscape:not(.np-image-landscape-wide),"
+                + "#np-page .np-details-landscape:not(.np-details-landscape-wide)";
+        // A visible metadata row is about 35 CSS px including native padding.
+        // Leave a small margin; do not reserve space if both fields are off.
+        css.append("#np-page{--lyrion-controls-reserve:")
+           .append(showMetadata ? "40px" : "0px").append(";}");
+        if (showMetadata) {
+            // Material 6.5.0 puts the time row, its no-time placeholder,
+            // portrait spacer and (already hidden) playback buttons in
+            // sibling flex items. Hide those wrappers, not the metadata row.
+            css.append("#np-page .np-controls>.flex:not(.np-tech),")
+               .append("#np-page .np-controls-wide>.flex:not(.np-tech){display:none!important;}")
+               .append("#np-page .np-controls{bottom:var(--bottom-pad)!important;}");
+        } else {
+            css.append("#np-page .np-controls,#np-page .np-controls-wide{display:none!important;}");
+        }
+
+        // Wide landscape already uses the available cover height. Leave
+        // both wide and portrait geometry entirely to Material Skin.
+        // On regular landscape only, replace the fixed native controls
+        // reservation and the 50vw cover limit. Retain enough text width
+        // to avoid the verified 4:3 wrapping regression. Engines without
+        // CSS min()/max() keep their original native geometry.
+        css.append("@supports (width:min(10px,5vw)) and (width:max(10px,5vw)){")
+           .append(regularLandscape).append("{")
+           .append("--np-landscape-item-height:calc(var(--100vh) - var(--main-toolbar-height) - var(--bottom-pad) - var(--lyrion-controls-reserve))!important;")
+           .append("--np-image-landscape-height:min(var(--np-landscape-item-height),max(50vw,calc(100vw - max(256px,var(--100vh)*0.5))))!important;")
+           .append("--np-image-landscape-size:calc(var(--np-image-landscape-height) - var(--np-image-border)*2)!important;")
+           .append("--np-landscape-top-pad:calc((var(--np-landscape-item-height) - var(--np-image-landscape-size))/2)!important;")
+           .append("}}");
     }
 }
