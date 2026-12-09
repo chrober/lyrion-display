@@ -121,9 +121,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
+          notes=(--generate-notes)
+          if [[ -f "docs/releases/${RELEASE_TAG}.md" ]]; then
+            notes=(--notes-file "docs/releases/${RELEASE_TAG}.md")
+          fi
           gh release create "$RELEASE_TAG" \
             "lyrion-display-${RELEASE_TAG}.apk" \
             "lyrion-display-${RELEASE_TAG}.apk.sha256" \
             --title "Lyrion Display $RELEASE_TAG" \
             --target "$GITHUB_SHA" \
-            --generate-notes
+            "${notes[@]}"

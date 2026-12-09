@@ -1,4 +1,4 @@
-/* Optional, fail-closed Material Skin 6.5.0 /np-only cover transition.
+/* Optional, fail-closed Material Skin /np-only cover transition.
  * No Vue hooks, server preference changes or persistent client preferences.
  * Keep a detached snapshot of the last fully loaded foreground cover and its
  * matching track text/background. On the same Vue DOM update, hold the old
@@ -59,11 +59,6 @@
         state.status = status;
         if (window.console && console.info) console.info('LyrionCoverTransition: ' + status);
     }
-    function compatibleVersion() {
-        // Exact release allowlist; DEV/GIT builds and future releases are
-        // deliberately native-only until their DOM contract is reviewed.
-        return typeof LMS_MATERIAL_REVISION !== 'undefined' && LMS_MATERIAL_REVISION === '6.5.0';
-    }
     function npOnly() {
         return /(?:^|[?&])css=msk--np-only(?:&|$)/.test(location.search) &&
             /(?:^|[?&])js=msk--np-only(?:&|$)/.test(location.search);
@@ -105,7 +100,7 @@
     }
     function onPageHide() { disable('page-hidden'); }
     function getImage() {
-        if (!compatibleVersion() || !npOnly() || !app || !document.documentElement.contains(app)) return null;
+        if (!npOnly() || !app || !document.documentElement.contains(app)) return null;
         var pages = app.querySelectorAll('#np-page');
         if (pages.length !== 1) return null;
         var covers = pages[0].querySelectorAll('.np-cover');
@@ -120,7 +115,7 @@
         return img;
     }
 
-    // Only the known 6.5.0 expanded-page contract is supported. No Vue state
+    // Validate the expanded-page DOM contract, not the release number. No Vue state
     // or native text/URLs are rewritten, and a background-off element remains
     // a valid part of the contract.
     function visualParts() {
@@ -947,7 +942,6 @@
         } catch(e) { disable('unsupported-dom'); }
     }
     if (!npOnly()) { report('unsupported-mode'); return state.status; }
-    if (!compatibleVersion()) { report('unsupported-version'); return state.status; }
     if (!window.MutationObserver || !window.requestAnimationFrame || !window.cancelAnimationFrame) {
         report('unsupported-webview'); return state.status;
     }

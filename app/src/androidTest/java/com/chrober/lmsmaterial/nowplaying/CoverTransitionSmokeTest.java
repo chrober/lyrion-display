@@ -137,7 +137,7 @@ public final class CoverTransitionSmokeTest {
                 String initial = Base64.encodeToString(png(Color.RED), Base64.NO_WRAP);
                 String html = "<!doctype html><html><head><meta name='viewport' "
                         + "content='width=device-width, initial-scale=1'>"
-                        + "<script>const LMS_MATERIAL_REVISION='" + revision + "';</script>"
+                        + (revision == null ? "" : "<script>const LMS_MATERIAL_REVISION='" + revision + "';</script>")
                         + "<style>.np-image-landscape{position:relative;width:120px;height:120px}"
                         + ".np-cover{width:120px;height:120px;object-fit:contain;opacity:1}"
                         + ".np-bgnd,.np-bgnd>div{position:fixed;top:0;left:0;width:180px;height:180px}"
@@ -1061,18 +1061,26 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
-    @Test public void unknownVersionAndUnknownInitialDomNeverInstallOverlay() throws Exception {
-        try (Fixture f = new Fixture("6.6.0", true)) {
-            f.install();
-            assertEquals("\"unsupported-version\"", f.eval(STATUS));
-            assertEquals("false", f.eval(OVERLAY));
-            assertEquals("false", f.eval(MASKED));
+    @Test public void compatibleDomWorksRegardlessOfMaterialRevision() throws Exception {
+        for (String revision : new String[]{"6.5.1", "6.6.0", "DEV", null}) {
+            try (Fixture f = new Fixture(revision, true)) {
+                f.install();
+                f.await(STATUS, "\"active\"");
+                f.await(READY, "true");
+                assertEquals("false", f.eval(OVERLAY));
+                assertEquals("false", f.eval(MASKED));
+            }
         }
-        try (Fixture f = new Fixture("6.5.0", false)) {
-            f.install();
-            assertEquals("\"unsupported-dom\"", f.eval(STATUS));
-            assertEquals("false", f.eval(OVERLAY));
-            assertEquals("false", f.eval(MASKED));
+    }
+
+    @Test public void unknownInitialDomNeverInstallsOverlay() throws Exception {
+        for (String revision : new String[]{"6.5.0", "6.6.0", null}) {
+            try (Fixture f = new Fixture(revision, false)) {
+                f.install();
+                assertEquals("\"unsupported-dom\"", f.eval(STATUS));
+                assertEquals("false", f.eval(OVERLAY));
+                assertEquals("false", f.eval(MASKED));
+            }
         }
     }
 }

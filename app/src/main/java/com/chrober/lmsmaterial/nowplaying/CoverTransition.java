@@ -85,7 +85,7 @@ final class CoverTransition {
         try {
             view.evaluateJavascript(javascript(context, mode, textMode, coverMode, duration, enabled), raw -> {
                 // Do not log arbitrary WebView content, URLs or player information.
-                if (raw != null && raw.matches("\\\"(active|checking|disabled|unsupported-mode|unsupported-version|unsupported-webview|unsupported-dom|render-fallback|snapshot-unavailable|decode-fallback|load-timeout|changed-layout|page-hidden)\\\""))
+                if (raw != null && raw.matches("\\\"(active|checking|disabled|unsupported-mode|unsupported-webview|unsupported-dom|render-fallback|snapshot-unavailable|decode-fallback|load-timeout|changed-layout|page-hidden)\\\""))
                     Log.i("LyrionCoverTransition", "state=" + raw);
             });
         } catch (Exception ignored) {

@@ -1,0 +1,61 @@
+name: Material Now Playing layout
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: material-layout-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-layout:
+    name: Material ${{ matrix.revision }} browser layout matrix
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - revision: '6.5.0'
+            upstream: f3cdaeacf9077dec4b8df25de5d721aed50862cf
+          - revision: '6.5.1'
+            upstream: e0198cd3e2904aa43fc8d2f4baaa2f5c1f537947
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Checkout pinned upstream Material Skin
+        uses: actions/checkout@v7
+        with:
+          repository: CDrummond/lms-material
+          ref: ${{ matrix.upstream }}
+          path: .layout-upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install browser test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check 'playwright==1.56.0'
+          python -m playwright install --with-deps chromium
+      - name: Run native Material component geometry regressions
+        run: python tools/tests/now_playing_layout.py --material .layout-upstream --revision ${{ matrix.revision }} --output layout-results
+      - name: Publish measurements and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: material-now-playing-layout-results-${{ matrix.revision }}
+          path: layout-results/
+          if-no-files-found: warn
+          retention-days: 14
