@@ -3,7 +3,7 @@
 ## Contract
 
 The app remains a display-only wrapper around native Material Skin.
-The `/material/np-only` endpoint in Material 6.5.0 forces desktop layout
+The `/material/np-only` endpoint in Material 6.5.0 and 6.5.1 forces desktop layout
 even on Android. Its expanded view has regular landscape, wide landscape,
 and portrait variants.
 
@@ -31,20 +31,25 @@ When playback progress is off:
   do not replace its separate sizing policy.
 - No changes when playback progress is on beyond the existing independent
   display options. No new settings, runtime measurement or resize listeners.
-- Layout overrides are restricted to Material revision 6.5.0; unknown
-  revisions retain the prior visibility-only adapter. Older engines
-  without CSS min()/max() retain native geometry and only hide controls.
-  No :has() dependency.
+- No runtime Material revision check. The overrides are scoped to the
+  native Now Playing selectors and geometry is gated by CSS min()/max()
+  support. Older engines keep native geometry and only hide controls.
+  No :has() dependency, new observer, or version-specific layout branch.
+  A changed upstream DOM/CSS contract may require a future adapter fix;
+  a version number alone must never disable the feature.
 
 ## Reproduce the browser matrix
 
 Check out Material Skin at commit
-`f3cdaeacf9077dec4b8df25de5d721aed50862cf` (tag 6.5.0) beside this repo.
+`f3cdaeacf9077dec4b8df25de5d721aed50862cf` (tag 6.5.0) or
+`e0198cd3e2904aa43fc8d2f4baaa2f5c1f537947` (tag 6.5.1) beside this repo.
 With a JDK and Python installed:
 
     python -m pip install playwright==1.56.0
     python -m playwright install chromium
-    python tools/tests/now_playing_layout.py --material ../lms-material --output layout-results
+    python tools/tests/now_playing_layout.py --material ../lms-material --revision 6.5.0 --output layout-results
+
+For tag 6.5.1, use `--revision 6.5.1`. CI runs both pinned revisions independently.
 
 GitHub Actions runs this on pull requests and main. The harness compiles
 the production Java script generator, uses the pinned upstream CSS,
@@ -56,8 +61,9 @@ entire Material application.
 Ten viewport sizes cover 16:9, 21:9, 3:2, 4:3, 1:1, 3:4 and 9:16.
 All eight progress/technical/queue combinations, with and without toolbar
 reservation and short/long metadata, yield 320 primary cases; 40
-additional cases exercise the no-time placeholder. The unknown-revision
-fallback is checked at each viewport. The JSON geometry report and
+additional cases exercise the no-time placeholder, per tested release.
+At each viewport, future, DEV and missing revision globals must produce
+the same geometry as the actual tested release. The JSON geometry report and
 before/after screenshots are CI artifacts. Tests verify visibility,
 cover dimensions, available text space, overlap, clipping regressions
 and the exact two manually approved cover sizes.

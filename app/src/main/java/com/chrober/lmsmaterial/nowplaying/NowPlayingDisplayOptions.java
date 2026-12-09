@@ -19,7 +19,6 @@ final class NowPlayingDisplayOptions {
             boolean showPlayerName, boolean showTrackNumber, boolean showBackgroundImage,
             boolean showArtistContext) {
         StringBuilder css = new StringBuilder();
-        StringBuilder layoutCss = new StringBuilder();
         if (!showProgress) {
             // Hide progress independently of the technical/queue row.
             // Reclaim its reserved space only on the expanded Now Playing page.
@@ -28,7 +27,7 @@ final class NowPlayingDisplayOptions {
                .append(".np-controls .np-pos,")
                .append(".np-controls .np-duration,")
                .append(".np-controls #pos-slider{display:none!important;}");
-            appendHiddenProgressLayout(layoutCss, showTechnicalInfo || showPlaylistPosition);
+            appendHiddenProgressLayout(css, showTechnicalInfo || showPlaylistPosition);
         }
         if (!showPlaylistPosition) {
             if (showTechnicalInfo) {
@@ -117,9 +116,7 @@ final class NowPlayingDisplayOptions {
                 "var style=document.getElementById('lyrion-display-options');" +
                 "if(!style){style=document.createElement('style');" +
                 "style.id='lyrion-display-options';document.head.appendChild(style);}" +
-                "style.textContent='" + css + "'+" +
-                "(typeof LMS_MATERIAL_REVISION!=='undefined'&&LMS_MATERIAL_REVISION==='6.5.0'?" +
-                "'" + layoutCss + "':'');" +
+                "style.textContent='" + css + "';" +
                 clockSetup +
                 "return 'ready';}catch(e){return 'missing';}})()";
     }
@@ -138,7 +135,7 @@ final class NowPlayingDisplayOptions {
         css.append("#np-page{--lyrion-controls-reserve:")
            .append(showMetadata ? "40px" : "0px").append(";}");
         if (showMetadata) {
-            // Material 6.5.0 puts the time row, its no-time placeholder,
+            // Material's native controls put the time row, its no-time placeholder,
             // portrait spacer and (already hidden) playback buttons in
             // sibling flex items. Hide those wrappers, not the metadata row.
             css.append("#np-page .np-controls>.flex:not(.np-tech),")

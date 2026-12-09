@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Browser geometry regressions against pinned Material Skin 6.5.0.
+"""Browser geometry regressions against pinned Material Skin releases.
 
 Uses upstream CSS, Vue/Vuetify, progress component, template fragments and
 checkLandscape method. Only the server-provided player state and unrelated
@@ -102,8 +102,8 @@ def build_template(source):
     )
 
 
-MOUNT = r"""({template, method, ratio}) => {
-    window.LMS_MATERIAL_REVISION = '6.5.0';
+MOUNT = r"""({template, method, ratio, revision}) => {
+    window.LMS_MATERIAL_REVISION = revision;
     window.queryParams = {npRatio: ratio};
     window.bus = {$emit() {}};
     Vue.config.productionTip = false;
@@ -150,7 +150,8 @@ APPLY = r"""async ({script, tech, texts, queueCount, hasTime, revision, toolbar}
     vm.albumLine = texts[2];
     vm.playerStatus.playlist.count = queueCount;
     vm.playerStatus.current.time = hasTime ? 222 : undefined;
-    window.LMS_MATERIAL_REVISION = revision;
+    if (revision === null) delete window.LMS_MATERIAL_REVISION;
+    else window.LMS_MATERIAL_REVISION = revision;
     await Vue.nextTick();
     // Seed native per-origin settings so the real script does not reload this
     // isolated component. Reload behavior has separate Java regression tests.
@@ -302,7 +303,7 @@ def run(args):
                 page.route("**/fixture.html", lambda route: route.fulfill(
                     status=200, content_type="text/html; charset=utf-8", body=FIXTURE_HTML))
                 page.goto(f"http://127.0.0.1:{server.server_port}/fixture.html")
-                page.evaluate(MOUNT, {"template": template, "method": method, "ratio": ratio})
+                page.evaluate(MOUNT, {"template": template, "method": method, "ratio": ratio, "revision": args.revision})
                 page.locator(".np-cover").wait_for(state="visible")
                 for toolbar, text_name in itertools.product((False, True), ("short", "long")):
                     texts = SHORT if text_name == "short" else LONG
@@ -311,7 +312,7 @@ def run(args):
                         flags = (progress, tech, queue, toolbar)
                         name = f"{width}x{height}-{text_name}-toolbar{int(toolbar)}-p{int(progress)}t{int(tech)}q{int(queue)}"
                         payload = dict(script=scripts[flags], tech=tech, texts=texts, queueCount=8,
-                                       hasTime=True, revision="6.5.0", toolbar=toolbar)
+                                       hasTime=True, revision=args.revision, toolbar=toolbar)
                         try:
                             page.evaluate(APPLY, payload)
                             m = page.evaluate(MEASURE)
@@ -331,7 +332,7 @@ def run(args):
                     # without leaving a 31px row behind, even with metadata on.
                     flags = (False, True, True, toolbar)
                     payload = dict(script=scripts[flags], tech=True, texts=texts, queueCount=8,
-                                   hasTime=False, revision="6.5.0", toolbar=toolbar)
+                                   hasTime=False, revision=args.revision, toolbar=toolbar)
                     name = f"{width}x{height}-{text_name}-toolbar{int(toolbar)}-no-time"
                     try:
                         page.evaluate(APPLY, payload)
@@ -340,14 +341,20 @@ def run(args):
                         results.append(dict(case=name, **m))
                     except Exception as exc:
                         failures.append({"case": name, "error": str(exc)})
-                # Unknown revision must get only the previous visibility rules.
+                # The same DOM/CSS must retain its layout regardless of the
+                # reported revision, including DEV/GIT or no revision global.
                 flags = (False, False, False, False)
-                page.evaluate(APPLY, dict(script=scripts[flags], tech=False, texts=SHORT,
-                                         queueCount=8, hasTime=True, revision="future", toolbar=False))
-                fallback = page.evaluate(MEASURE)
-                if fallback["reserve"] or fallback["progress"] or fallback["controls"]["h"] <= 0:
-                    failures.append({"case": f"{width}x{height}-unknown-version",
-                                     "error": "version guard did not preserve original visibility-only fallback"})
+                payload = dict(script=scripts[flags], tech=False, texts=SHORT,
+                               queueCount=8, hasTime=True, revision=args.revision, toolbar=False)
+                page.evaluate(APPLY, payload)
+                expected = page.evaluate(MEASURE)
+                for revision in ("future", "DEV", None):
+                    page.evaluate(APPLY, dict(payload, revision=revision))
+                    actual = page.evaluate(MEASURE)
+                    if actual != expected:
+                        failures.append({"case": f"{width}x{height}-revision-{revision}",
+                                         "error": "layout depends on reported revision",
+                                         "expected": expected, "actual": actual})
                 if errors:
                     failures.append({"case": f"{width}x{height}-page-errors", "error": errors})
                 page.close()
@@ -355,9 +362,9 @@ def run(args):
     finally:
         server.shutdown()
         server.server_close()
-        report = {"measurements": results, "failures": failures}
+        report = {"revision": args.revision, "measurements": results, "failures": failures}
         (args.output / "layout-results.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(f"{len(results)} measured cases, {len(failures)} failures")
+    print(f"Material {args.revision}: {len(results)} measured cases, {len(failures)} failures")
     for failure in failures:
         print(failure)
     if failures:
@@ -366,7 +373,8 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--material", type=Path, required=True, help="Checkout of Material Skin 6.5.0")
+    parser.add_argument("--material", type=Path, required=True, help="Checkout of the selected Material Skin release")
+    parser.add_argument("--revision", choices=("6.5.0", "6.5.1"), default="6.5.0")
     parser.add_argument("--output", type=Path, default=ROOT / "layout-results")
     parser.add_argument("--chromium", help="Optional installed Chromium executable")
     run(parser.parse_args())

@@ -145,10 +145,10 @@ public class NowPlayingDisplayOptionsTest {
         assertTrue(script.contains("localStorage.setItem(clockKey,clockWanted);changed=true;"));
     }
 
-    @Test public void hiddenProgressReclaimsSpaceOnlyWhenMaterialLayoutIsKnown() {
+    @Test public void hiddenProgressReclaimsSpaceWithoutVersionRestriction() {
         String hidden = NowPlayingDisplayOptions.script(0, false, false, false,
                 false, false, false, true, true);
-        assertTrue(hidden.contains("LMS_MATERIAL_REVISION==='6.5.0'"));
+        assertFalse(hidden.contains("LMS_MATERIAL_REVISION"));
         assertTrue(hidden.contains("#np-page .np-controls,#np-page .np-controls-wide{display:none!important;}"));
         assertTrue(hidden.contains("--lyrion-controls-reserve:0px"));
         assertTrue(hidden.contains(".np-image-landscape:not(.np-image-landscape-wide)"));
