@@ -43,6 +43,7 @@ final class OnlineFontBrowser {
     private final Runnable previewTask=this::loadVisiblePreview;
     private android.widget.CheckBox showPreviews, allowOnline;
     private final FontsourceConsent consent;
+    private final SessionOptions options;
     private FontsourceClient.Session session;
     private boolean changingPermission, localBusy;
     private android.widget.Button browseTab,installedTab,selectAll,removeSelected;
@@ -55,6 +56,16 @@ final class OnlineFontBrowser {
     private LinearLayout browseControls;
     private String returnFontId;
     private int returnFontTop;
+    /** UI-only preferences shared by dialogs in one Activity session. */
+    static final class SessionOptions {
+        boolean showPreviews;
+        String category="all";
+
+        void setCategory(String key){
+            category=FontListNavigation.categoryKey(FontListNavigation.categoryIndex(key));
+        }
+    }
+
     interface Listener {
         void removed(List<String> keys);
         void closed();
@@ -83,8 +94,9 @@ final class OnlineFontBrowser {
         }
     }
 
-    OnlineFontBrowser(Activity activity, DownloadedFontStore store, Listener listener) {
+    OnlineFontBrowser(Activity activity, DownloadedFontStore store, SessionOptions options, Listener listener) {
         this.activity=activity;
+        this.options=options;
         this.cache=new FontCatalogueCache(activity.getFilesDir());
         this.store=store;this.listener=listener;
         this.previewCache=new FontPreviewCache(activity.getCacheDir());
@@ -125,7 +137,7 @@ final class OnlineFontBrowser {
                 android.R.layout.simple_spinner_item,FontListNavigation.CATEGORY_LABELS);
         categories.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         category.setAdapter(categories);
-        category.setSelection(FontListNavigation.categoryIndex(consent.category()));
+        category.setSelection(FontListNavigation.categoryIndex(options.category));
         browseControls.addView(category,new LinearLayout.LayoutParams(0,-2,1));
         jumpTo=new android.widget.Button(activity);
         jumpTo.setText("Jump to…");jumpTo.setAllCaps(false);
@@ -134,7 +146,7 @@ final class OnlineFontBrowser {
         browseControls.addView(jumpTo,new LinearLayout.LayoutParams(-2,-2));
         content.addView(browseControls,new LinearLayout.LayoutParams(-1,-2));
         showPreviews=new android.widget.CheckBox(activity);
-        showPreviews.setText("Show previews");showPreviews.setChecked(consent.previewsEnabled());
+        showPreviews.setText("Show previews");showPreviews.setChecked(options.showPreviews);
         content.addView(showPreviews,new LinearLayout.LayoutParams(-1,-2));
         installedControls=new LinearLayout(activity);
         selectAll=new android.widget.Button(activity);selectAll.setText("Select all");
@@ -183,7 +195,7 @@ final class OnlineFontBrowser {
         browseTab.setOnClickListener(v -> switchTab(false));
         installedTab.setOnClickListener(v -> switchTab(true));
         showPreviews.setOnCheckedChangeListener((v,checked) -> {
-            consent.setPreviewsEnabled(checked);
+            options.showPreviews=checked;
             adapter.notifyDataSetChanged();schedulePreviews();
         });
         selectAll.setOnClickListener(v -> {
@@ -210,7 +222,7 @@ final class OnlineFontBrowser {
         });
         category.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             @Override public void onItemSelected(AdapterView<?> p,View v,int pos,long id){
-                consent.setCategory(FontListNavigation.categoryKey(pos));
+                options.setCategory(FontListNavigation.categoryKey(pos));
                 filter();
             }
             @Override public void onNothingSelected(AdapterView<?> p){}
