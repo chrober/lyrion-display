@@ -120,7 +120,7 @@ final class OnlineFontBrowser {
         category.setAdapter(categories);
         content.addView(category,new LinearLayout.LayoutParams(-1,-2));
         showPreviews=new android.widget.CheckBox(activity);
-        showPreviews.setText("Show previews");showPreviews.setChecked(false);
+        showPreviews.setText("Show previews");showPreviews.setChecked(consent.previewsEnabled());
         content.addView(showPreviews,new LinearLayout.LayoutParams(-1,-2));
         installedControls=new LinearLayout(activity);
         selectAll=new android.widget.Button(activity);selectAll.setText("Select all");
@@ -157,6 +157,7 @@ final class OnlineFontBrowser {
         browseTab.setOnClickListener(v -> switchTab(false));
         installedTab.setOnClickListener(v -> switchTab(true));
         showPreviews.setOnCheckedChangeListener((v,checked) -> {
+            consent.setPreviewsEnabled(checked);
             adapter.notifyDataSetChanged();schedulePreviews();
         });
         selectAll.setOnClickListener(v -> {
@@ -255,7 +256,8 @@ final class OnlineFontBrowser {
         if(old!=null)old.cancel();
         previewHandler.removeCallbacks(previewTask);
         previewBusy=false;previewFaces.clear();previewFailed.clear();incompatible.clear();
-        showPreviews.setChecked(false);
+        // Retain the user's preview preference. Online permission is
+        // independently required before any preview request can start.
         dialog.setCancelable(true);
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
         setBusy(false);

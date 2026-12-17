@@ -156,4 +156,25 @@ public final class OnlineFontStorageTest {
         try{session.get("http://invalid.test/",null,1024);fail();}
         catch(IOException expected){assertEquals("Online font access is disabled",expected.getMessage());}
     }
+
+    @Test public void previewPreferencePersistsIndependentlyOfOnlinePermission() throws Exception {
+        android.content.Context context=ApplicationProvider.getApplicationContext();
+        android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
+        prefs.edit().clear().commit();
+        try{
+            FontsourceConsent consent=new FontsourceConsent(context);
+            assertFalse(consent.previewsEnabled());
+            consent.setPreviewsEnabled(true);
+            assertTrue(new FontsourceConsent(context).previewsEnabled());
+            assertFalse(new FontsourceConsent(context).enabled());
+            consent.setEnabled(true);
+            consent.setEnabled(false);
+            FontsourceConsent reopened=new FontsourceConsent(context);
+            assertTrue(reopened.previewsEnabled());
+            assertFalse(reopened.enabled());
+            assertPermissionDenied(reopened.session());
+            reopened.setPreviewsEnabled(false);
+            assertFalse(new FontsourceConsent(context).previewsEnabled());
+        }finally{prefs.edit().clear().commit();}
+    }
 }

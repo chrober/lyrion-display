@@ -20,6 +20,9 @@ final class FontsourceConsent {
     }
     boolean enabled(){return prefs.getInt("allowed_notice",0)==NOTICE_VERSION;}
     boolean needsNotice(){return prefs.getInt("seen_notice",0)!=NOTICE_VERSION;}
+    // A display preference, not permission to contact the provider.
+    boolean previewsEnabled(){return prefs.getBoolean("show_previews",false);}
+    void setPreviewsEnabled(boolean enabled){prefs.edit().putBoolean("show_previews",enabled).apply();}
     void markSeen(){prefs.edit().putInt("seen_notice",NOTICE_VERSION).apply();}
     void setEnabled(boolean enabled){
         prefs.edit().putInt("seen_notice",NOTICE_VERSION)
