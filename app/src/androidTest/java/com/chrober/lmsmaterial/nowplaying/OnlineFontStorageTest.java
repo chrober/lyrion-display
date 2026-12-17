@@ -98,4 +98,31 @@ public final class OnlineFontStorageTest {
             assertTrue(reopened.installed().isEmpty());
         }finally{clean(dir);}
     }
+
+    @Test public void previewUsesOnePinnedTtfAndReusesLocalCache() throws Exception {
+        File dir=directory();
+        try{
+            byte[] ttf;
+            try(java.io.InputStream input=ApplicationProvider.getApplicationContext().getAssets()
+                    .open("fonts/arya/regular.ttf")){
+                ttf=FontsourceClient.read(input,FontPreviewCache.MAX_PREVIEW_BYTES);
+            }
+            String url="https://cdn.jsdelivr.net/fontsource/fonts/arya@5.0.0/latin-400-normal.ttf";
+            DownloadedFontStore.Face face=new DownloadedFontStore.Face(400,"latin","U+0000-00FF","","",url);
+            DownloadedFontStore.Plan plan=new DownloadedFontStore.Plan("arya","Arya","5.0.0",
+                    java.util.Collections.singletonList(face));
+            AtomicInteger requests=new AtomicInteger();
+            FontPreviewCache cache=new FontPreviewCache(dir);
+            assertNotNull(cache.get(plan,(u,e,l)->{
+                assertEquals(url,u);assertEquals(FontPreviewCache.MAX_PREVIEW_BYTES,l);
+                requests.incrementAndGet();
+                return new FontsourceClient.Response(200,null,ttf);
+            }));
+            assertNotNull(new FontPreviewCache(dir).get(plan,(u,e,l)->{
+                throw new IOException("Cached preview must not download again");
+            }));
+            assertEquals(1,requests.get());
+            assertTrue(new DownloadedFontStore(dir).installed().isEmpty());
+        }finally{clean(dir);}
+    }
 }

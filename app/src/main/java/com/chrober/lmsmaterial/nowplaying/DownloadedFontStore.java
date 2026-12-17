@@ -286,7 +286,13 @@ final class DownloadedFontStore {
         return install(prepare(id,transport),transport);
     }
 
+    interface Progress { void downloaded(int completed, int total); }
+
     synchronized Font install(Plan plan, FontsourceClient.Transport transport) throws Exception {
+        return install(plan,transport,(completed,total)->{});
+    }
+
+    synchronized Font install(Plan plan, FontsourceClient.Transport transport, Progress progress) throws Exception {
         String id=plan.id, family=plan.family, version=plan.version;
         Font existing=load(id);
         if(existing!=null) return existing;
@@ -296,6 +302,7 @@ final class DownloadedFontStore {
         if(!staging.delete()||!staging.mkdir()) throw new IOException("Cannot prepare font download");
         try {
             JSONArray faces=new JSONArray();long bytes=0;
+            int completed=0,total=plan.faces.size()*2;
             for(Face spec:plan.faces){
                 JSONObject face=new JSONObject();
                 face.put("weight",spec.weight);face.put("range",spec.range);
@@ -308,6 +315,7 @@ final class DownloadedFontStore {
                     String name=faces.length()+"."+kind;
                     write(new File(staging,name),content);
                     face.put(kind,name);
+                    progress.downloaded(++completed,total);
                 }
                 faces.put(face);
             }

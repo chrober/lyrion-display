@@ -48,7 +48,7 @@ final class OnlineFontBrowser {
     private boolean scrolling;
     interface Listener {
         void selected(String key);
-        void removed(String key);
+        void removed(List<String> keys);
     }
 
     private final Activity activity;
@@ -330,8 +330,10 @@ final class OnlineFontBrowser {
                         List<DownloadedFontStore.Font> remaining=store.installed();
                         post(() -> {
                             installed=remaining;
+                            List<String> removedKeys=new ArrayList<>();
                             for(String id:removed){sizes.remove(id);marked.remove(id);
-                                listener.removed(DownloadedFontStore.KEY_PREFIX+id);}
+                                removedKeys.add(DownloadedFontStore.KEY_PREFIX+id);}
+                            if(!removedKeys.isEmpty())listener.removed(removedKeys);
                             setBusy(false);dialog.setCancelable(true);
                             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
                             filter();if(removed.size()!=ids.size())status.setText("Some fonts could not be removed");
@@ -416,7 +418,8 @@ final class OnlineFontBrowser {
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
             WORKER.execute(() -> {
                 try{
-                    DownloadedFontStore.Font font=store.install(plan,FontsourceClient.HTTPS);
+                    DownloadedFontStore.Font font=store.install(plan,FontsourceClient.HTTPS,(done,total)->
+                            post(() -> status.setText("Downloading "+entry.name+" · "+done+"/"+total+" files")));
                     post(() -> {listener.selected(font.key());dialog.dismiss();});
                 }catch(Exception e){
                     post(() -> {
@@ -440,7 +443,7 @@ final class OnlineFontBrowser {
                             List<DownloadedFontStore.Font> remaining=store.installed();
                             post(() -> {
                                 installed=remaining;setBusy(false);
-                                if(removed){sizes.remove(entry.id);listener.removed(DownloadedFontStore.KEY_PREFIX+entry.id);}
+                                if(removed){sizes.remove(entry.id);listener.removed(Collections.singletonList(DownloadedFontStore.KEY_PREFIX+entry.id));}
                                 filter();status.setText(removed?"Font removed":"Could not remove font");
                             });
                         });

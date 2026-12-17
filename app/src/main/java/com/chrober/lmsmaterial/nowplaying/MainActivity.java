@@ -755,8 +755,8 @@ public final class MainActivity extends Activity {
                             prefs.edit().putString(KEY_DISPLAY_FONT,key).apply();
                             bindDisplayFontSpinner(spinner);
                         }
-                        @Override public void removed(String key){
-                            if(key.equals(prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT)))
+                        @Override public void removed(List<String> keys){
+                            if(keys.contains(prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT)))
                                 prefs.edit().putString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT).apply();
                             bindDisplayFontSpinner(spinner);
                         }
