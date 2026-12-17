@@ -411,17 +411,7 @@ public final class MainActivity extends Activity {
         Spinner fontSpinner = new Spinner(this);
         fontSpinner.setTag("settings:" + KEY_DISPLAY_FONT);
         fontSpinner.setContentDescription("Display font");
-        List<String> fonts = new ArrayList<>();
-        for (String font : DisplayFonts.LABELS) fonts.add(font);
-        fontSpinner.setAdapter(themedSpinnerAdapter(fonts));
-        fontSpinner.setSelection(DisplayFonts.index(prefs.getString(KEY_DISPLAY_FONT, DisplayFonts.DEFAULT)));
-        fontSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                if (pos >= 0 && pos < DisplayFonts.KEYS.length)
-                    prefs.edit().putString(KEY_DISPLAY_FONT, DisplayFonts.KEYS[pos]).apply();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) { }
-        });
+        bindDisplayFontSpinner(fontSpinner);
         add(content, framedControl(fontSpinner), 4, 8);
         CheckBox backgroundCheckbox = displayCheckbox("Show background image",
                 prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
@@ -732,6 +722,49 @@ public final class MainActivity extends Activity {
         };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         return adapter;
+    }
+
+    private void bindDisplayFontSpinner(Spinner spinner) {
+        DownloadedFontStore store = new DownloadedFontStore(getFilesDir());
+        List<String[]> options = new ArrayList<>();
+        for (int i=1;i<DisplayFonts.KEYS.length;i++)
+            options.add(new String[]{DisplayFonts.KEYS[i],DisplayFonts.LABELS[i]});
+        for (DownloadedFontStore.Font font:store.installed())
+            options.add(new String[]{font.key(),font.family});
+        java.util.Collections.sort(options,(a,b)->a[1].compareToIgnoreCase(b[1]));
+        options.add(0,new String[]{DisplayFonts.DEFAULT,DisplayFonts.LABELS[0]});
+        options.add(1,new String[]{"",OnlineFontBrowser.BROWSE_LABEL});
+        List<String> labels=new ArrayList<>();
+        for(String[] option:options)labels.add(option[1]);
+        String saved=prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT);
+        int selected=0;
+        for(int i=0;i<options.size();i++)if(saved.equals(options.get(i)[0]))selected=i;
+        spinner.setOnItemSelectedListener(null);
+        spinner.setAdapter(themedSpinnerAdapter(labels));
+        spinner.setSelection(selected);
+        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){
+                if(pos<0||pos>=options.size())return;
+                if(pos==1){
+                    String active=prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT);
+                    int current=0;
+                    for(int i=0;i<options.size();i++)if(active.equals(options.get(i)[0]))current=i;
+                    spinner.setSelection(current,false);
+                    new OnlineFontBrowser(MainActivity.this,store,new OnlineFontBrowser.Listener(){
+                        @Override public void selected(String key){
+                            prefs.edit().putString(KEY_DISPLAY_FONT,key).apply();
+                            bindDisplayFontSpinner(spinner);
+                        }
+                        @Override public void removed(String key){
+                            if(key.equals(prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT)))
+                                prefs.edit().putString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT).apply();
+                            bindDisplayFontSpinner(spinner);
+                        }
+                    }).show();
+                }else prefs.edit().putString(KEY_DISPLAY_FONT,options.get(pos)[0]).apply();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+        });
     }
 
     private void bindThemeSpinner() {
@@ -1252,9 +1285,16 @@ public final class MainActivity extends Activity {
         if (!ServerAddress.isAllowedMaterialNavigation(trustedServer, url)) return null;
         Uri uri = Uri.parse(url);
         if (uri.getEncodedQuery() != null || uri.getEncodedFragment() != null) return null;
-        String path = DisplayFonts.assetForPath(uri.getEncodedPath());
-        if (path == null) return null;
+        String requestPath = uri.getEncodedPath();
+        String path = DisplayFonts.assetForPath(requestPath);
+        boolean online = requestPath != null && requestPath.startsWith(DownloadedFontStore.URL_PREFIX);
+        if (path == null && !online) return null;
         try {
+            if (online) {
+                java.io.InputStream data = new DownloadedFontStore(getFilesDir()).open(requestPath);
+                if (data == null) throw new java.io.IOException("Missing downloaded font");
+                return new WebResourceResponse(requestPath.endsWith(".woff2")?"font/woff2":"font/woff",null,data);
+            }
             return new WebResourceResponse("font/ttf", null, getAssets().open(path));
         } catch (java.io.IOException e) {
             // A missing bundled file must not cause a network request.
@@ -1264,7 +1304,9 @@ public final class MainActivity extends Activity {
     }
 
     private String displayOptionsScript() {
-        return NowPlayingDisplayOptions.script(
+        String key = prefs.getString(KEY_DISPLAY_FONT, DisplayFonts.DEFAULT);
+        String onlineCss = new DownloadedFontStore(getFilesDir()).css(key);
+        return NowPlayingDisplayOptions.scriptWithFontCss(
                 prefs.getInt(KEY_COLOR_USAGE, MaterialTheme.COLOR_COVER),
                 prefs.getBoolean(KEY_SHOW_PROGRESS, true),
                 prefs.getBoolean(KEY_SHOW_TECH_INFO, false),
@@ -1274,7 +1316,7 @@ public final class MainActivity extends Activity {
                 prefs.getBoolean(KEY_SHOW_TRACK_NUMBER, false),
                 prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true),
                 prefs.getBoolean(KEY_SHOW_ARTIST_CONTEXT, true),
-                prefs.getString(KEY_DISPLAY_FONT, DisplayFonts.DEFAULT));
+                key, onlineCss);
     }
 
     /**

@@ -93,7 +93,7 @@ final class DownloadedFontStore {
                    .append(";src:url(").append(URL_PREFIX).append(f.id).append("/").append(face.getString("woff2"))
                    .append(") format(\"woff2\"),url(").append(URL_PREFIX).append(f.id).append("/")
                    .append(face.getString("woff")).append(") format(\"woff\");unicode-range:")
-                   .append(face.getString("range")).append(";font-display:swap;}");
+                   .append(face.getString("range").replaceAll("\\s+", " ")).append(";font-display:swap;}");
             }
             css.append("#np-track-info{font-family:").append(name).append(",Roboto,sans-serif;}");
             return css.toString();
