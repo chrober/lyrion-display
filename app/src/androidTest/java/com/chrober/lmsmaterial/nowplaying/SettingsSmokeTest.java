@@ -504,7 +504,7 @@ public final class SettingsSmokeTest {
                 assertNotNull(font);
                 assertEquals(15, font.getCount());
                 assertEquals("Default (Material Skin)", font.getSelectedItem());
-                assertEquals("Browse online fonts…", font.getItemAtPosition(1));
+                assertEquals("Manage online fonts…", font.getItemAtPosition(1));
                 for (int i=1;i<DisplayFonts.LABELS.length;i++)
                     assertEquals(DisplayFonts.LABELS[i], font.getItemAtPosition(i+1));
                 font.setSelection(DisplayFonts.index("instrument-serif")+1);

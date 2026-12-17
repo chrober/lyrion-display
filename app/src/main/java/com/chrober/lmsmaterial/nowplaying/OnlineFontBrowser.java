@@ -24,7 +24,7 @@ import org.json.JSONObject;
 
 /** Native browser with bounded, visible-row previews and offline font management. */
 final class OnlineFontBrowser {
-    static final String BROWSE_LABEL = "Browse online fonts…";
+    static final String BROWSE_LABEL = "Manage online fonts…";
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private static final ExecutorService PREVIEWS = Executors.newSingleThreadExecutor();
     private final android.os.Handler previewHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -122,7 +122,7 @@ final class OnlineFontBrowser {
         list.setAdapter(adapter);
         int height=Math.max(dp(120),Math.min(dp(360),activity.getResources().getDisplayMetrics().heightPixels/2));
         content.addView(list,new LinearLayout.LayoutParams(-1,height));
-        dialog=new AlertDialog.Builder(activity).setTitle("Browse online fonts")
+        dialog=new AlertDialog.Builder(activity).setTitle("Manage online fonts")
                 .setView(content).setNegativeButton("Close",null)
                 .setNeutralButton("Refresh",null).create();
         dialog.show();
