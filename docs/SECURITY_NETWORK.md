@@ -66,3 +66,7 @@ still be performed before publishing any future release.
 - [Craig Drummond Android manifest, F-Droid 0.10.1 source](https://github.com/CDrummond/lms-material-app/blob/0a87cf28e8e88faaf4909c8f3c820c3e79f9787a/lms-material/src/main/AndroidManifest.xml)
 - [Android Wi-Fi multicast lock documentation](https://developer.android.com/reference/android/net/wifi/WifiManager.MulticastLock)
 - [Android R8 keep rule guidance](https://developer.android.com/topic/performance/app-optimization/keep-rules-overview)
+
+## Optional online font browser
+
+Only an explicit visit to the font browser or a font download uses the Fontsource API (`https://api.fontsource.org`) and its jsDelivr distribution (`https://cdn.jsdelivr.net`). Native HTTPS requests use no credentials or track metadata, do not follow redirects, and enforce response size limits. Catalogue snapshots are atomically persisted with their ETag; refreshes are on demand. The application stores exact-version font files and their licence in private storage after validation. Material Skin receives only local, allowlisted same-origin asset responses; file-access and navigation restrictions are unchanged. No font service is contacted on startup or during playback.

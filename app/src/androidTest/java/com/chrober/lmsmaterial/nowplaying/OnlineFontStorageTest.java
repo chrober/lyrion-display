@@ -1,0 +1,101 @@
+package com.chrober.lmsmaterial.nowplaying;
+
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.core.app.ApplicationProvider;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
+
+@RunWith(AndroidJUnit4.class)
+public final class OnlineFontStorageTest {
+    private static File directory() throws Exception {
+        File f=File.createTempFile("font-test-","",ApplicationProvider.getApplicationContext().getCacheDir());
+        assertTrue(f.delete()); assertTrue(f.mkdir()); return f;
+    }
+    private static void clean(File f){
+        File[] children=f.listFiles();if(children!=null)for(File c:children)clean(c);f.delete();
+    }
+    private static byte[] utf8(String s){return s.getBytes(StandardCharsets.UTF_8);}
+    private static final String CATALOGUE="[{\"id\":\"abel\",\"family\":\"Abel\",\"type\":\"google\"}]";
+
+    @Test public void cacheUsesEtagAndPreservesLastValidSnapshot() throws Exception {
+        File dir=directory();
+        try{
+            FontCatalogueCache cache=new FontCatalogueCache(dir);
+            assertNull(cache.load());
+            AtomicInteger requests=new AtomicInteger();
+            FontsourceClient.Transport first=(url,tag,limit)->{
+                assertEquals(FontsourceClient.CATALOGUE,url);assertNull(tag);requests.incrementAndGet();
+                return new FontsourceClient.Response(200,"\"v1\"",utf8(CATALOGUE));
+            };
+            assertEquals(1,cache.refresh(first,false,1000).fonts.length());
+            assertEquals("\"v1\"",cache.load().etag);
+            cache.refresh(first,false,2000);assertEquals(1,requests.get());
+            FontsourceClient.Transport unchanged=(url,tag,limit)->{
+                assertEquals("\"v1\"",tag);requests.incrementAndGet();
+                return new FontsourceClient.Response(304,null,new byte[0]);
+            };
+            long later=1000+FontCatalogueCache.REFRESH_INTERVAL;
+            cache.refresh(unchanged,false,later);
+            assertEquals(2,requests.get());assertEquals(later,cache.load().checkedAt);
+            for(FontsourceClient.Transport broken:new FontsourceClient.Transport[]{
+                    (u,t,l)->{throw new IOException("offline");},
+                    (u,t,l)->new FontsourceClient.Response(200,"\"invalid\"",utf8("[]"))}){
+                try{cache.refresh(broken,true,later+1000);fail();}
+                catch(Exception expected){}
+                assertEquals("\"v1\"",cache.load().etag);
+                assertEquals(later,cache.load().checkedAt);
+            }
+        }finally{clean(dir);}
+    }
+
+    private static final String DETAIL="{\"id\":\"abel\",\"family\":\"Abel\",\"type\":\"google\","
+            +"\"unicodeRange\":{\"latin\":\"U+0000-00FF\"},"
+            +"\"variants\":{\"400\":{\"normal\":{\"latin\":{\"url\":{"
+            +"\"woff2\":\"https://cdn.jsdelivr.net/fontsource/fonts/abel@5.0.0/latin-400-normal.woff2\","
+            +"\"woff\":\"https://cdn.jsdelivr.net/fontsource/fonts/abel@5.0.0/latin-400-normal.woff\"}}}}}}}";
+    private static byte[] sample(String kind){
+        byte[] b=new byte[48];b[0]='w';b[1]='O';b[2]='F';b[3]=(byte)(kind.equals("woff2")?'2':'F');b[11]=48;return b;
+    }
+
+    @Test public void installsOnlyCompleteFontAndRemovesItOffline() throws Exception {
+        File dir=directory();
+        try{
+            DownloadedFontStore store=new DownloadedFontStore(dir);
+            FontsourceClient.Transport provider=(url,etag,limit)->{
+                byte[] body;
+                if(url.endsWith("/abel"))body=utf8(DETAIL);
+                else if(url.endsWith(".woff2"))body=sample("woff2");
+                else if(url.endsWith(".woff"))body=sample("woff");
+                else if(url.endsWith("/LICENSE"))body=utf8("Fixture license text. "+new String(new char[150]).replace('\0','x'));
+                else throw new IOException("Unexpected URL");
+                return new FontsourceClient.Response(200,null,body);
+            };
+            try{
+                store.install("abel",(u,e,l)->{
+                    if(u.endsWith(".woff"))throw new IOException("interrupted");
+                    return provider.get(u,e,l);
+                });fail();
+            }catch(IOException expected){}
+            assertTrue(store.installed().isEmpty());
+            assertEquals("online:abel",store.install("abel",provider).key());
+            DownloadedFontStore reopened=new DownloadedFontStore(dir);
+            String css=reopened.css("online:abel");
+            assertTrue(css.contains("#np-track-info{font-family:LyrionOnline-abel"));
+            assertTrue(css.contains("unicode-range:U+0000-00FF"));
+            assertFalse(css.contains("https:"));
+            try(java.io.InputStream data=reopened.open(DownloadedFontStore.URL_PREFIX+"abel/0.woff")){
+                assertNotNull(data);assertEquals('w',data.read());
+            }
+            assertNull(reopened.open(DownloadedFontStore.URL_PREFIX+"abel/LICENSE"));
+            assertNull(reopened.open(DownloadedFontStore.URL_PREFIX+"../abel/0.woff"));
+            assertTrue(reopened.remove("abel"));
+            assertEquals("",reopened.css("online:abel"));
+            assertTrue(reopened.installed().isEmpty());
+        }finally{clean(dir);}
+    }
+}
