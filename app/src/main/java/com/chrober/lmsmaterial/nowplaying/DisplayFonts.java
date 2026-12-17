@@ -5,15 +5,14 @@ final class DisplayFonts {
     static final String DEFAULT = "default";
     static final String REQUEST_PREFIX = "/material/lyrion-display-fonts/";
     static final String[] KEYS = {
-            DEFAULT, "just-another-hand", "boogaloo", "salsa", "loved-by-the-king",
-            "style-script", "patrick-hand-sc", "dr-sugiyama", "arya", "bellefair",
-            "barlow-condensed", "instrument-serif", "jolly-lodger", "league-gothic"
+            DEFAULT, "arya", "barlow-condensed", "bellefair", "boogaloo", "dr-sugiyama",
+            "instrument-serif", "jolly-lodger", "just-another-hand", "league-gothic",
+            "loved-by-the-king", "patrick-hand-sc", "salsa", "style-script"
     };
     static final String[] LABELS = {
-            "Default (Material Skin)", "Just Another Hand", "Boogaloo", "Salsa",
-            "Loved by the King", "Style Script", "Patrick Hand SC", "Dr Sugiyama",
-            "Arya", "Bellefair", "Barlow Condensed", "Instrument Serif",
-            "Jolly Lodger", "League Gothic"
+            "Default (Material Skin)", "Arya", "Barlow Condensed", "Bellefair", "Boogaloo",
+            "Dr Sugiyama", "Instrument Serif", "Jolly Lodger", "Just Another Hand",
+            "League Gothic", "Loved by the King", "Patrick Hand SC", "Salsa", "Style Script"
     };
 
     static int index(String key) {

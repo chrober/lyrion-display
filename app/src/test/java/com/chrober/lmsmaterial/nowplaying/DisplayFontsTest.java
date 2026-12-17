@@ -4,6 +4,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DisplayFontsTest {
+    @Test public void defaultStaysFirstAndBundledFontsAreAlphabetical() {
+        assertEquals(DisplayFonts.DEFAULT, DisplayFonts.KEYS[0]);
+        assertEquals("Default (Material Skin)", DisplayFonts.LABELS[0]);
+        for (int i = 2; i < DisplayFonts.LABELS.length; i++) {
+            assertTrue(DisplayFonts.LABELS[i - 1].compareToIgnoreCase(DisplayFonts.LABELS[i]) < 0);
+        }
+        for (int i = 1; i < DisplayFonts.LABELS.length; i++) {
+            String key = DisplayFonts.LABELS[i].toLowerCase(java.util.Locale.ROOT).replace(' ', '-');
+            assertEquals(key, DisplayFonts.KEYS[i]);
+            assertEquals(i, DisplayFonts.index(key));
+        }
+    }
+
     @Test public void defaultAndUnknownKeysKeepOriginalMaterialTypography() {
         String nativeScript = NowPlayingDisplayOptions.script(0, true, false, true,
                 false, false, false, true, true);
