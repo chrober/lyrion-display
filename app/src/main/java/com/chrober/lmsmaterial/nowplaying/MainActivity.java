@@ -159,9 +159,13 @@ public final class MainActivity extends Activity {
     private String settingsSessionFocus;
     private boolean settingsSessionPositionSaved;
     private int focusAfterAppearanceChange = -1;
+    private OnlineFontBrowser.SessionOptions fontBrowserSession = new OnlineFontBrowser.SessionOptions();
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Object retained = getLastNonConfigurationInstance();
+        if (retained instanceof OnlineFontBrowser.SessionOptions)
+            fontBrowserSession = (OnlineFontBrowser.SessionOptions) retained;
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         // A legacy background-only "none" selection now means native
         // rendering for the entire Now Playing UI. Preserve other choices.
@@ -234,6 +238,10 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(displayDiagnostics);
         updateWakeFlag();
         super.onPause();
+    }
+
+    @Override public Object onRetainNonConfigurationInstance() {
+        return fontBrowserSession;
     }
 
     @Override protected void onDestroy() {
@@ -730,7 +738,7 @@ public final class MainActivity extends Activity {
 
     private void openFontManager(Spinner spinner) {
         DownloadedFontStore store=new DownloadedFontStore(getFilesDir());
-        new OnlineFontBrowser(this,store,new OnlineFontBrowser.Listener(){
+        new OnlineFontBrowser(this,store,fontBrowserSession,new OnlineFontBrowser.Listener(){
             @Override public void removed(List<String> keys){
                 if(keys.contains(prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT)))
                     prefs.edit().putString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT).apply();
