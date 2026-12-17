@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
+import android.view.KeyEvent;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
@@ -49,6 +50,9 @@ final class OnlineFontBrowser {
     private boolean installedMode, previewBusy;
     private volatile boolean closed;
     private boolean scrolling;
+    private int navigationKey=KeyEvent.KEYCODE_UNKNOWN;
+    private android.widget.Button jumpTo;
+    private LinearLayout browseControls;
     interface Listener {
         void removed(List<String> keys);
         void closed();
@@ -111,14 +115,22 @@ final class OnlineFontBrowser {
         search.setSingleLine(true);search.setHint("Search fonts…");
         search.setContentDescription("Search fonts");
         content.addView(search,new LinearLayout.LayoutParams(-1,-2));
+        browseControls=new LinearLayout(activity);
+        browseControls.setGravity(android.view.Gravity.CENTER_VERTICAL);
         category=new Spinner(activity);
         category.setContentDescription("Font category");
         ArrayAdapter<String> categories=new ArrayAdapter<>(activity,
-                android.R.layout.simple_spinner_item,new String[]{"All categories",
-                "Sans serif","Serif","Display","Handwriting","Monospace"});
+                android.R.layout.simple_spinner_item,FontListNavigation.CATEGORY_LABELS);
         categories.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         category.setAdapter(categories);
-        content.addView(category,new LinearLayout.LayoutParams(-1,-2));
+        category.setSelection(FontListNavigation.categoryIndex(consent.category()));
+        browseControls.addView(category,new LinearLayout.LayoutParams(0,-2,1));
+        jumpTo=new android.widget.Button(activity);
+        jumpTo.setText("Jump to…");jumpTo.setAllCaps(false);
+        jumpTo.setContentDescription("Jump to font initial");
+        jumpTo.setEnabled(false);
+        browseControls.addView(jumpTo,new LinearLayout.LayoutParams(-2,-2));
+        content.addView(browseControls,new LinearLayout.LayoutParams(-1,-2));
         showPreviews=new android.widget.CheckBox(activity);
         showPreviews.setText("Show previews");showPreviews.setChecked(consent.previewsEnabled());
         content.addView(showPreviews,new LinearLayout.LayoutParams(-1,-2));
@@ -142,6 +154,13 @@ final class OnlineFontBrowser {
                 .setNeutralButton("Refresh",null).create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> refresh(true));
+        jumpTo.setOnClickListener(v -> chooseInitial());
+        // Dialog key listener runs before the focused native ListView, but
+        // never claims media or directional keys outside that list.
+        dialog.setOnKeyListener((d,key,event)->list.hasFocus()&&handleListKey(key,event));
+        list.setOnFocusChangeListener((v,focused)->{
+            if(!focused){navigationKey=KeyEvent.KEYCODE_UNKNOWN;schedulePreviews();}
+        });
         dialog.setOnDismissListener(d -> {
             closed=true;previewHandler.removeCallbacks(previewTask);
             if(session!=null)session.cancel();
@@ -183,7 +202,10 @@ final class OnlineFontBrowser {
             @Override public void afterTextChanged(Editable s){}
         });
         category.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            @Override public void onItemSelected(AdapterView<?> p,View v,int pos,long id){filter();}
+            @Override public void onItemSelected(AdapterView<?> p,View v,int pos,long id){
+                consent.setCategory(FontListNavigation.categoryKey(pos));
+                filter();
+            }
             @Override public void onNothingSelected(AdapterView<?> p){}
         });
         list.setOnItemClickListener((p,v,pos,id) -> {
@@ -302,6 +324,7 @@ final class OnlineFontBrowser {
         browseTab.setEnabled(!value&&installedMode&&online());
         installedTab.setEnabled(!value&&!installedMode);
         allowOnline.setEnabled(!localBusy);
+        jumpTo.setEnabled(!installedMode&&!value&&online()&&!visible.isEmpty());
         updateChecks();
         if(!value)schedulePreviews();
         // Keep close available during catalogue refresh, but not during installs.
@@ -338,7 +361,7 @@ final class OnlineFontBrowser {
     private void filter() {
         if(adapter==null)return;
         String query=search.getText().toString().trim().toLowerCase(Locale.ROOT);
-        String selected=String.valueOf(category.getSelectedItem());
+        String selected=FontListNavigation.categoryKey(category.getSelectedItemPosition());
         java.util.Map<String,DownloadedFontStore.Font> local=new java.util.HashMap<>();
         for(DownloadedFontStore.Font f:installed)local.put(f.id,f);
         List<Entry> entries=new ArrayList<>();
@@ -364,7 +387,7 @@ final class OnlineFontBrowser {
             String cat=e.category.replace('-',' ');
             if(!e.name.toLowerCase(Locale.ROOT).contains(query))continue;
             if(installedMode&&!e.installed)continue;
-            if(!installedMode&&!"All categories".equals(selected)&&!selected.equalsIgnoreCase(cat))continue;
+            if(!installedMode&&!"all".equals(selected)&&!selected.equalsIgnoreCase(e.category))continue;
             visible.add(e);
             if(installedMode) {
                 String active=activity.getSharedPreferences("material_now_playing",0)
@@ -376,6 +399,7 @@ final class OnlineFontBrowser {
         adapter.setNotifyOnChange(false);
         adapter.clear();adapter.addAll(labels);adapter.notifyDataSetChanged();
         installedTab.setText("Installed ("+installed.size()+")");
+        jumpTo.setEnabled(!installedMode&&!busy&&online()&&!visible.isEmpty());
         if(installedMode) {
             status.setText(installed.size()+" downloaded fonts · "+formatBytes(totalBytes())
                     +(online()?"":" · Online access disabled"));
@@ -433,7 +457,8 @@ final class OnlineFontBrowser {
         if(busy||installedMode==installedOnly||(!installedOnly&&!online()))return;
         installedMode=installedOnly;
         marked.clear();previewHandler.removeCallbacks(previewTask);
-        category.setVisibility(installedMode?View.GONE:View.VISIBLE);
+        navigationKey=KeyEvent.KEYCODE_UNKNOWN;
+        browseControls.setVisibility(installedMode?View.GONE:View.VISIBLE);
         showPreviews.setVisibility(installedMode?View.GONE:View.VISIBLE);
         installedControls.setVisibility(installedMode?View.VISIBLE:View.GONE);
         adapter=installedMode?new ArrayAdapter<>(activity,android.R.layout.simple_list_item_multiple_choice,
@@ -482,13 +507,76 @@ final class OnlineFontBrowser {
                 }).show();
     }
 
+    private List<String> visibleNames(){
+        List<String> names=new ArrayList<>(visible.size());
+        for(Entry entry:visible)names.add(entry.name);
+        return names;
+    }
+
+    private void chooseInitial(){
+        if(busy||installedMode||!online()||visible.isEmpty())return;
+        List<String> letters=FontListNavigation.initials(visibleNames());
+        String[] choices=letters.toArray(new String[0]);
+        int selected=list.getSelectedItemPosition();
+        if(selected<0)selected=list.getFirstVisiblePosition();
+        int checked=selected>=0&&selected<visible.size()
+                ?letters.indexOf(FontListNavigation.initial(visible.get(selected).name)):-1;
+        new AlertDialog.Builder(activity).setTitle("Jump to")
+                .setSingleChoiceItems(choices,checked,(d,which)->{
+                    d.dismiss();
+                    int target=FontListNavigation.firstForInitial(visibleNames(),choices[which]);
+                    if(target>=0){
+                        list.requestFocus();
+                        moveTo(target);
+                    }
+                }).setNegativeButton("Cancel",null).show();
+    }
+
+    private void moveTo(int target){
+        if(target<0||target>=visible.size())return;
+        // A selected row must remain actionable with D-pad center. No
+        // smooth-scroll animations or adapter rebuilds for rapid jumps.
+        list.setSelectionFromTop(target,list.getPaddingTop());
+        schedulePreviews();
+    }
+
+    private boolean handleListKey(int key,KeyEvent event){
+        boolean vertical=key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN;
+        boolean page=key==KeyEvent.KEYCODE_MEDIA_REWIND||key==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                ||key==KeyEvent.KEYCODE_PAGE_UP||key==KeyEvent.KEYCODE_PAGE_DOWN;
+        if(!vertical&&!page)return false;
+        if(event.getAction()==KeyEvent.ACTION_UP){
+            if(navigationKey==key)navigationKey=KeyEvent.KEYCODE_UNKNOWN;
+            schedulePreviews();
+            return page;
+        }
+        if(event.getAction()!=KeyEvent.ACTION_DOWN)return false;
+        navigationKey=key;
+        previewHandler.removeCallbacks(previewTask);
+        if(visible.isEmpty())return page;
+        // Native single-step navigation retains normal focus traversal
+        // at the top/bottom and checkbox behavior in Installed.
+        if(vertical&&(event.getRepeatCount()==0||event.getEventTime()-event.getDownTime()<500))
+            return false;
+        int direction=(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_MEDIA_REWIND
+                ||key==KeyEvent.KEYCODE_PAGE_UP)?-1:1;
+        int current=list.getSelectedItemPosition();
+        if(current<0)current=list.getFirstVisiblePosition();
+        int step=page?FontListNavigation.pageStep(list.getLastVisiblePosition()-list.getFirstVisiblePosition()+1)
+                :FontListNavigation.repeatStep(event.getEventTime()-event.getDownTime());
+        moveTo(FontListNavigation.target(current,direction*step,visible.size()));
+        return true;
+    }
+
     private void schedulePreviews() {
         previewHandler.removeCallbacks(previewTask);
-        if(!closed&&online()&&!installedMode&&!busy&&!scrolling&&!previewBusy&&showPreviews!=null&&showPreviews.isChecked())
+        if(!closed&&online()&&!installedMode&&!busy&&!scrolling
+                &&navigationKey==KeyEvent.KEYCODE_UNKNOWN&&!previewBusy&&showPreviews!=null&&showPreviews.isChecked())
             previewHandler.postDelayed(previewTask,350);
     }
     private void loadVisiblePreview() {
-        if(!active()||!online()||installedMode||busy||scrolling||previewBusy||!showPreviews.isChecked())return;
+        if(!active()||!online()||installedMode||busy||scrolling
+                ||navigationKey!=KeyEvent.KEYCODE_UNKNOWN||previewBusy||!showPreviews.isChecked())return;
         int first=Math.max(0,list.getFirstVisiblePosition()),last=Math.min(visible.size()-1,list.getLastVisiblePosition());
         Entry candidate=null;
         for(int i=first;i<=last;i++){

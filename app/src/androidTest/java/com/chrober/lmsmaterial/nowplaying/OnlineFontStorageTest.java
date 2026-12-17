@@ -177,4 +177,22 @@ public final class OnlineFontStorageTest {
             assertFalse(new FontsourceConsent(context).previewsEnabled());
         }finally{prefs.edit().clear().commit();}
     }
+
+    @Test public void categoryPreferencePersistsAndUnknownValuesFallBackToAll() {
+        android.content.Context context=ApplicationProvider.getApplicationContext();
+        android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
+        prefs.edit().clear().commit();
+        try{
+            FontsourceConsent consent=new FontsourceConsent(context);
+            assertEquals("all",consent.category());
+            consent.setCategory("handwriting");
+            assertEquals("handwriting",new FontsourceConsent(context).category());
+            consent.setEnabled(true);
+            consent.setEnabled(false);
+            assertEquals("handwriting",new FontsourceConsent(context).category());
+            assertFalse(consent.enabled());
+            consent.setCategory("unknown");
+            assertEquals("all",consent.category());
+        }finally{prefs.edit().clear().commit();}
+    }
 }

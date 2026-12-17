@@ -23,6 +23,10 @@ final class FontsourceConsent {
     // A display preference, not permission to contact the provider.
     boolean previewsEnabled(){return prefs.getBoolean("show_previews",false);}
     void setPreviewsEnabled(boolean enabled){prefs.edit().putBoolean("show_previews",enabled).apply();}
+    String category(){return FontListNavigation.categoryKey(
+            FontListNavigation.categoryIndex(prefs.getString("font_category","all")));}
+    void setCategory(String key){prefs.edit().putString("font_category",
+            FontListNavigation.categoryKey(FontListNavigation.categoryIndex(key))).apply();}
     void markSeen(){prefs.edit().putInt("seen_notice",NOTICE_VERSION).apply();}
     void setEnabled(boolean enabled){
         prefs.edit().putInt("seen_notice",NOTICE_VERSION)
