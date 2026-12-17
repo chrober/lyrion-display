@@ -22,10 +22,29 @@ import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** On-demand native catalogue browser; the list never downloads preview fonts. */
+/** Native browser with bounded, visible-row previews and offline font management. */
 final class OnlineFontBrowser {
     static final String BROWSE_LABEL = "Browse online fonts…";
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+    private static final ExecutorService PREVIEWS = Executors.newSingleThreadExecutor();
+    private final android.os.Handler previewHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.LinkedHashMap<String,android.graphics.Typeface> previewFaces=
+            new java.util.LinkedHashMap<String,android.graphics.Typeface>(32,0.75f,true){
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String,android.graphics.Typeface> e){
+                    return size()>24;
+                }
+            };
+    private final java.util.Set<String> previewFailed=new java.util.HashSet<>();
+    private final java.util.Set<String> incompatible=new java.util.HashSet<>();
+    private final java.util.Map<String,Long> sizes=new java.util.HashMap<>();
+    private final java.util.Set<String> marked=new java.util.HashSet<>();
+    private final FontPreviewCache previewCache;
+    private final Runnable previewTask=this::loadVisiblePreview;
+    private android.widget.CheckBox showPreviews;
+    private android.widget.Button browseTab,installedTab,selectAll,removeSelected;
+    private LinearLayout installedControls;
+    private boolean installedMode, previewBusy;
+    private volatile boolean closed;
     interface Listener {
         void selected(String key);
         void removed(String key);
@@ -58,6 +77,7 @@ final class OnlineFontBrowser {
         this.activity=activity;
         this.cache=new FontCatalogueCache(activity.getFilesDir());
         this.store=store;this.listener=listener;
+        this.previewCache=new FontPreviewCache(activity.getCacheDir());
     }
     private int dp(int n) {return Math.round(n*activity.getResources().getDisplayMetrics().density);}
 
@@ -65,6 +85,12 @@ final class OnlineFontBrowser {
         LinearLayout content=new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(20),dp(8),dp(20),0);
+        LinearLayout tabs=new LinearLayout(activity);
+        browseTab=new android.widget.Button(activity);browseTab.setText("Browse");
+        installedTab=new android.widget.Button(activity);installedTab.setText("Installed (0)");
+        tabs.addView(browseTab,new LinearLayout.LayoutParams(0,-2,1));
+        tabs.addView(installedTab,new LinearLayout.LayoutParams(0,-2,1));
+        content.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
         search=new EditText(activity);
         search.setSingleLine(true);search.setHint("Search fonts…");
         search.setContentDescription("Search fonts");
@@ -72,16 +98,26 @@ final class OnlineFontBrowser {
         category=new Spinner(activity);
         category.setContentDescription("Font category");
         ArrayAdapter<String> categories=new ArrayAdapter<>(activity,
-                android.R.layout.simple_spinner_item,new String[]{"All categories","Installed",
+                android.R.layout.simple_spinner_item,new String[]{"All categories",
                 "Sans serif","Serif","Display","Handwriting","Monospace"});
         categories.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         category.setAdapter(categories);
         content.addView(category,new LinearLayout.LayoutParams(-1,-2));
+        showPreviews=new android.widget.CheckBox(activity);
+        showPreviews.setText("Show previews");showPreviews.setChecked(true);
+        content.addView(showPreviews,new LinearLayout.LayoutParams(-1,-2));
+        installedControls=new LinearLayout(activity);
+        selectAll=new android.widget.Button(activity);selectAll.setText("Select all");
+        removeSelected=new android.widget.Button(activity);removeSelected.setText("Remove selected");
+        installedControls.addView(selectAll,new LinearLayout.LayoutParams(0,-2,1));
+        installedControls.addView(removeSelected,new LinearLayout.LayoutParams(0,-2,1));
+        installedControls.setVisibility(View.GONE);
+        content.addView(installedControls,new LinearLayout.LayoutParams(-1,-2));
         status=new TextView(activity);
         status.setText("Loading font catalogue…");
         content.addView(status,new LinearLayout.LayoutParams(-1,-2));
         list=new ListView(activity);
-        adapter=new ArrayAdapter<>(activity,android.R.layout.simple_list_item_1,new ArrayList<String>());
+        adapter=newBrowseAdapter();
         list.setAdapter(adapter);
         int height=Math.max(dp(120),Math.min(dp(360),activity.getResources().getDisplayMetrics().heightPixels/2));
         content.addView(list,new LinearLayout.LayoutParams(-1,height));
@@ -90,6 +126,28 @@ final class OnlineFontBrowser {
                 .setNeutralButton("Refresh",null).create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> refresh(true));
+        dialog.setOnDismissListener(d -> {closed=true;previewHandler.removeCallbacks(previewTask);});
+        browseTab.setOnClickListener(v -> switchTab(false));
+        installedTab.setOnClickListener(v -> switchTab(true));
+        showPreviews.setOnCheckedChangeListener((v,checked) -> {
+            adapter.notifyDataSetChanged();schedulePreviews();
+        });
+        selectAll.setOnClickListener(v -> {
+            boolean all=!visible.isEmpty();
+            for(Entry e:visible)if(!marked.contains(e.id))all=false;
+            for(Entry e:visible)if(all)marked.remove(e.id);else marked.add(e.id);
+            updateChecks();
+        });
+        removeSelected.setOnClickListener(v -> removeMarked());
+        list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener(){
+            @Override public void onScrollStateChanged(android.widget.AbsListView v,int state){
+                if(state==SCROLL_STATE_IDLE)schedulePreviews();
+                else previewHandler.removeCallbacks(previewTask);
+            }
+            @Override public void onScroll(android.widget.AbsListView v,int first,int count,int total){
+                schedulePreviews();
+            }
+        });
         search.addTextChangedListener(new TextWatcher(){
             @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             @Override public void onTextChanged(CharSequence s,int start,int before,int count){filter();}
@@ -102,7 +160,10 @@ final class OnlineFontBrowser {
         list.setOnItemClickListener((p,v,pos,id) -> {
             if(busy||pos<0||pos>=visible.size())return;
             Entry e=visible.get(pos);
-            if(e.installed) manage(e); else download(e);
+            if(installedMode) {
+                if(list.isItemChecked(pos))marked.add(e.id);else marked.remove(e.id);
+                updateChecks();
+            }else if(e.installed) manage(e); else preflight(e);
         });
         // Do not open the soft keyboard on TV by default.
         list.requestFocus();
@@ -117,7 +178,11 @@ final class OnlineFontBrowser {
     }
     private void setBusy(boolean value) {
         busy=value;
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!value);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!value&&!installedMode);
+        browseTab.setEnabled(!value&&!installedMode?false:!value);
+        installedTab.setEnabled(!value&&!installedMode);
+        updateChecks();
+        if(!value)schedulePreviews();
         // Keep close available during catalogue refresh, but not during installs.
     }
 
@@ -128,8 +193,10 @@ final class OnlineFontBrowser {
         WORKER.execute(() -> {
             FontCatalogueCache.Snapshot old=cache.load();
             List<DownloadedFontStore.Font> saved=store.installed();
+            java.util.Map<String,Long> usage=new java.util.HashMap<>();
+            for(DownloadedFontStore.Font f:saved)usage.put(f.id,store.size(f.id));
             post(() -> {
-                installed=saved;
+                installed=saved;sizes.clear();sizes.putAll(usage);
                 if(old!=null)catalogue=old.fonts;
                 filter();
                 status.setText(old==null?"Loading font catalogue…":"Showing cached catalogue · checking for updates…");
@@ -137,10 +204,10 @@ final class OnlineFontBrowser {
             try {
                 FontCatalogueCache.Snapshot current=cache.refresh(FontsourceClient.HTTPS,force,System.currentTimeMillis());
                 post(() -> {catalogue=current.fonts;filter();setBusy(false);
-                    status.setText("Font catalogue · "+catalogue.length()+" families");});
+                    if(!installedMode)status.setText("Font catalogue · "+catalogue.length()+" families");});
             }catch(Exception e){
                 post(() -> {setBusy(false);
-                    status.setText(old==null?"Catalogue unavailable. Try Refresh.":"Refresh failed · showing cached catalogue");});
+                    if(!installedMode)status.setText(old==null?"Catalogue unavailable. Try Refresh.":"Refresh failed · showing cached catalogue");});
             }
         });
     }
@@ -173,14 +240,144 @@ final class OnlineFontBrowser {
         for(Entry e:entries){
             String cat=e.category.replace('-',' ');
             if(!e.name.toLowerCase(Locale.ROOT).contains(query))continue;
-            if("Installed".equals(selected)&&!e.installed)continue;
-            if(!"All categories".equals(selected)&&!"Installed".equals(selected)
-                    &&!selected.equalsIgnoreCase(cat))continue;
+            if(installedMode&&!e.installed)continue;
+            if(!installedMode&&!"All categories".equals(selected)&&!selected.equalsIgnoreCase(cat))continue;
             visible.add(e);
-            labels.add(e.name+(e.installed?"  ·  Installed":cat.isEmpty()?"":"  ·  "+cat));
+            if(installedMode) {
+                String active=activity.getSharedPreferences("material_now_playing",0)
+                        .getString("display_font","default");
+                labels.add(e.name+"  ·  "+formatBytes(sizes.containsKey(e.id)?sizes.get(e.id):0)
+                        +((DownloadedFontStore.KEY_PREFIX+e.id).equals(active)?"  ·  Active font":""));
+            }else labels.add(e.name+(e.installed?"  ·  Installed":cat.isEmpty()?"":"  ·  "+cat));
         }
         adapter.setNotifyOnChange(false);
         adapter.clear();adapter.addAll(labels);adapter.notifyDataSetChanged();
+        installedTab.setText("Installed ("+installed.size()+")");
+        if(installedMode) {
+            long bytes=0;for(long n:sizes.values())bytes+=n;
+            status.setText(installed.size()+" downloaded fonts · "+formatBytes(bytes));
+            updateChecks();
+        }else schedulePreviews();
+    }
+
+    private static String formatBytes(long bytes) {
+        return bytes>=1024*1024?String.format(Locale.ROOT,"%.1f MB",bytes/1048576.0)
+                :String.format(Locale.ROOT,"%.0f KB",bytes/1024.0);
+    }
+
+    private ArrayAdapter<String> newBrowseAdapter() {
+        return new ArrayAdapter<String>(activity,android.R.layout.simple_list_item_2,android.R.id.text1,
+                new ArrayList<String>()){
+            @Override public View getView(int pos,View recycled,android.view.ViewGroup parent){
+                View row=super.getView(pos,recycled,parent);
+                TextView sample=row.findViewById(android.R.id.text2);
+                Entry entry=pos<visible.size()?visible.get(pos):null;
+                sample.setTypeface(android.graphics.Typeface.DEFAULT);
+                sample.setVisibility(showPreviews.isChecked()?View.VISIBLE:View.GONE);
+                if(entry!=null&&showPreviews.isChecked()){
+                    android.graphics.Typeface face=previewFaces.get(entry.id);
+                    if(face!=null){sample.setTypeface(face);sample.setText("Music for every moment");sample.setTextSize(20);}
+                    else {sample.setTextSize(14);sample.setText(incompatible.contains(entry.id)
+                            ?"Unsupported package":previewFailed.contains(entry.id)
+                            ?"Preview unavailable":"");}
+                }
+                return row;
+            }
+        };
+    }
+
+    private void switchTab(boolean installedOnly) {
+        if(busy||installedMode==installedOnly)return;
+        installedMode=installedOnly;
+        marked.clear();previewHandler.removeCallbacks(previewTask);
+        category.setVisibility(installedMode?View.GONE:View.VISIBLE);
+        showPreviews.setVisibility(installedMode?View.GONE:View.VISIBLE);
+        installedControls.setVisibility(installedMode?View.VISIBLE:View.GONE);
+        adapter=installedMode?new ArrayAdapter<>(activity,android.R.layout.simple_list_item_multiple_choice,
+                new ArrayList<String>()):newBrowseAdapter();
+        list.setChoiceMode(installedMode?ListView.CHOICE_MODE_MULTIPLE:ListView.CHOICE_MODE_NONE);
+        list.setAdapter(adapter);
+        setBusy(false);filter();
+        if(!installedMode)status.setText("Font catalogue · "+catalogue.length()+" families");
+    }
+    private void updateChecks() {
+        if(!installedMode||list==null)return;
+        boolean all=!visible.isEmpty();
+        list.clearChoices();
+        for(int i=0;i<visible.size();i++){
+            boolean checked=marked.contains(visible.get(i).id);
+            list.setItemChecked(i,checked);if(!checked)all=false;
+        }
+        selectAll.setText(all?"Deselect all":"Select all");
+        selectAll.setEnabled(!busy&&!visible.isEmpty());
+        removeSelected.setText("Remove selected ("+marked.size()+")");
+        removeSelected.setEnabled(!busy&&!marked.isEmpty());
+    }
+    private void removeMarked() {
+        if(busy||marked.isEmpty())return;
+        List<String> ids=new ArrayList<>(marked);
+        new AlertDialog.Builder(activity).setTitle("Remove "+ids.size()+" downloaded fonts?")
+                .setMessage("If the active font is removed, Material Skin's default font will be used.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{
+                    setBusy(true);dialog.setCancelable(false);
+                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+                    WORKER.execute(() -> {
+                        List<String> removed=new ArrayList<>();
+                        for(String id:ids)if(store.remove(id))removed.add(id);
+                        List<DownloadedFontStore.Font> remaining=store.installed();
+                        post(() -> {
+                            installed=remaining;
+                            for(String id:removed){sizes.remove(id);marked.remove(id);
+                                listener.removed(DownloadedFontStore.KEY_PREFIX+id);}
+                            setBusy(false);dialog.setCancelable(true);
+                            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                            filter();if(removed.size()!=ids.size())status.setText("Some fonts could not be removed");
+                        });
+                    });
+                }).show();
+    }
+
+    private void schedulePreviews() {
+        previewHandler.removeCallbacks(previewTask);
+        if(!closed&&!installedMode&&!busy&&!previewBusy&&showPreviews!=null&&showPreviews.isChecked())
+            previewHandler.postDelayed(previewTask,350);
+    }
+    private void loadVisiblePreview() {
+        if(!active()||installedMode||busy||previewBusy||!showPreviews.isChecked())return;
+        int first=Math.max(0,list.getFirstVisiblePosition()),last=Math.min(visible.size()-1,list.getLastVisiblePosition());
+        Entry candidate=null;
+        for(int i=first;i<=last;i++){
+            Entry e=visible.get(i);
+            if(!previewFaces.containsKey(e.id)&&!previewFailed.contains(e.id)&&!incompatible.contains(e.id)){
+                candidate=e;break;
+            }
+        }
+        if(candidate==null)return;
+        final Entry entry=candidate;previewBusy=true;
+        PREVIEWS.execute(() -> {
+            android.graphics.Typeface face=null;boolean unsupported=false;
+            try {
+                DownloadedFontStore.Plan plan=DownloadedFontStore.prepare(entry.id,FontsourceClient.HTTPS);
+                if(!closed)face=previewCache.get(plan,FontsourceClient.HTTPS);
+            }catch(Exception e){
+                unsupported=e.getMessage()!=null&&e.getMessage().contains("No compatible static");
+            }
+            final android.graphics.Typeface result=face;final boolean bad=unsupported;
+            post(() -> {
+                previewBusy=false;
+                if(result!=null)previewFaces.put(entry.id,result);
+                else if(bad)incompatible.add(entry.id);else previewFailed.add(entry.id);
+                if(!installedMode){
+                    // Update only attached rows to preserve TV focus and scroll position.
+                    for(int i=0;i<list.getChildCount();i++){
+                        int position=list.getFirstVisiblePosition()+i;
+                        if(position>=0&&position<visible.size()&&entry.id.equals(visible.get(position).id))
+                            adapter.getView(position,list.getChildAt(i),list);
+                    }
+                }
+                schedulePreviews();
+            });
+        });
     }
     private static boolean builtIn(String id,String name) {
         if(DisplayFonts.index(id)!=0)return true;
@@ -189,9 +386,25 @@ final class OnlineFontBrowser {
         return false;
     }
 
-    private void download(Entry entry) {
+    private void preflight(Entry entry) {
+        if(incompatible.contains(entry.id)){
+            status.setText("This font does not currently have a supported static package.");return;
+        }
+        setBusy(true);status.setText("Checking "+entry.name+"…");
+        WORKER.execute(() -> {
+            try{
+                DownloadedFontStore.Plan plan=DownloadedFontStore.prepare(entry.id,FontsourceClient.HTTPS);
+                post(() -> {setBusy(false);status.setText("Font ready to download");download(entry,plan);});
+            }catch(Exception e){
+                post(() -> {setBusy(false);
+                    status.setText("Cannot prepare font: "+(e.getMessage()==null?"Try again.":e.getMessage()));});
+            }
+        });
+    }
+    private void download(Entry entry,DownloadedFontStore.Plan plan) {
         new AlertDialog.Builder(activity).setTitle(entry.name)
-                .setMessage("Download this font for offline use? It will become the selected display font.")
+                .setMessage("Download this font for offline use? It will become the selected display font."
+                        +(plan.faces.size()>10?" This font contains "+plan.faces.size()+" separate faces and may take longer.":""))
                 .setNegativeButton("Cancel",null).setPositiveButton("Download",(d,w)->{
             setBusy(true);
             status.setText("Downloading "+entry.name+"…");
@@ -199,7 +412,7 @@ final class OnlineFontBrowser {
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
             WORKER.execute(() -> {
                 try{
-                    DownloadedFontStore.Font font=store.install(entry.id,FontsourceClient.HTTPS);
+                    DownloadedFontStore.Font font=store.install(plan,FontsourceClient.HTTPS);
                     post(() -> {listener.selected(font.key());dialog.dismiss();});
                 }catch(Exception e){
                     post(() -> {
@@ -223,7 +436,7 @@ final class OnlineFontBrowser {
                             List<DownloadedFontStore.Font> remaining=store.installed();
                             post(() -> {
                                 installed=remaining;setBusy(false);
-                                if(removed)listener.removed(DownloadedFontStore.KEY_PREFIX+entry.id);
+                                if(removed){sizes.remove(entry.id);listener.removed(DownloadedFontStore.KEY_PREFIX+entry.id);}
                                 filter();status.setText(removed?"Font removed":"Could not remove font");
                             });
                         });
