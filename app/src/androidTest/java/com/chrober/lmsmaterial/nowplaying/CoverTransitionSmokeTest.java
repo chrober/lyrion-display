@@ -183,6 +183,16 @@ public final class CoverTransitionSmokeTest {
                             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
                     root.requestFocus();
                     view.setWebViewClient(new WebViewClient() {
+                        @Override public android.webkit.WebResourceResponse shouldInterceptRequest(
+                                WebView view, android.webkit.WebResourceRequest request) {
+                            if (request.isForMainFrame()) return null;
+                            return activity.bundledFontResponse(origin, request.getUrl().toString());
+                        }
+                        @SuppressWarnings("deprecation")
+                        @Override public android.webkit.WebResourceResponse shouldInterceptRequest(
+                                WebView view, String url) {
+                            return activity.bundledFontResponse(origin, url);
+                        }
                         @Override public void onPageFinished(WebView view, String url) {
                             page.countDown();
                         }
@@ -1081,6 +1091,26 @@ public final class CoverTransitionSmokeTest {
                 assertEquals("false", f.eval(OVERLAY));
                 assertEquals("false", f.eval(MASKED));
             }
+        }
+    }
+    @Test public void bundledFontsLoadInActualWebViewAndKeepNativeTransitionContract() throws Exception {
+        try (Fixture f = new Fixture("6.5.1", true)) {
+            for (int i = 1; i < DisplayFonts.KEYS.length; i++) {
+                String key = DisplayFonts.KEYS[i];
+                StringBuilder css = new StringBuilder();
+                DisplayFonts.appendCss(css, key);
+                f.eval("(function(){var s=document.getElementById('font-test');"
+                        + "if(!s){s=document.createElement('style');s.id='font-test';document.head.appendChild(s);}"
+                        + "s.textContent='" + css + "';window.fontTest='pending';"
+                        + "if(document.fonts&&document.fonts.load){document.fonts.load('400 24px LyrionDisplay-" + key + "')"
+                        + ".then(function(faces){window.fontTest=faces.length&&faces[0].status==='loaded'?'loaded':'missing';},"
+                        + "function(){window.fontTest='error';});}else{window.fontTest='unsupported';}return true;})()");
+                f.await("window.fontTest", "\"loaded\"");
+                assertEquals("true", f.eval("getComputedStyle(document.querySelector('.np-title')).fontFamily.indexOf('LyrionDisplay-" + key + "')!==-1"));
+            }
+            f.install();
+            f.await(READY, "true");
+            f.await(STATUS, "\"active\"");
         }
     }
 }

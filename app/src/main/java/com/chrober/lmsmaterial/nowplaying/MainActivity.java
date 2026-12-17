@@ -1248,7 +1248,7 @@ public final class MainActivity extends Activity {
                 || path.endsWith("/np-only.html"));
     }
 
-    private WebResourceResponse bundledFontResponse(String trustedServer, String url) {
+    WebResourceResponse bundledFontResponse(String trustedServer, String url) {
         if (!ServerAddress.isAllowedMaterialNavigation(trustedServer, url)) return null;
         Uri uri = Uri.parse(url);
         if (uri.getEncodedQuery() != null || uri.getEncodedFragment() != null) return null;

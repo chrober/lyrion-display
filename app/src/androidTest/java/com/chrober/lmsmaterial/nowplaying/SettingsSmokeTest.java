@@ -379,7 +379,7 @@ public final class SettingsSmokeTest {
             scenario.onActivity(activity -> {
                 View root = activity.findViewById(android.R.id.content);
                 String[] expected = {
-                        "APPEARANCE", "Theme", "Color", "Show background image",
+                        "APPEARANCE", "Theme", "Color", "Display font", "Show background image",
                         "DISPLAY", "Keep screen awake", "NOW PLAYING CONTENT",
                         "Show track number", "Show artist context",
                         "Show technical track information", "Show playback progress",
@@ -493,6 +493,57 @@ public final class SettingsSmokeTest {
                 assertFalse(activity.getSharedPreferences("material_now_playing", Context.MODE_PRIVATE)
                         .getBoolean("show_player_name", true));
                 assertTrue(((android.widget.CheckBox) findText(root, "Show date and time")).isChecked());
+            });
+        }
+    }
+    @Test public void bundledFontSelectionSurvivesRecreation() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                android.widget.Spinner font = activity.findViewById(android.R.id.content)
+                        .findViewWithTag("settings:display_font");
+                assertNotNull(font);
+                assertEquals(14, font.getCount());
+                assertEquals("Default (Material Skin)", font.getSelectedItem());
+                font.setSelection(DisplayFonts.index("instrument-serif"));
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.recreate();
+            scenario.onActivity(activity -> {
+                android.widget.Spinner font = activity.findViewById(android.R.id.content)
+                        .findViewWithTag("settings:display_font");
+                assertEquals("Instrument Serif", font.getSelectedItem());
+                assertEquals("instrument-serif", activity.getSharedPreferences(
+                        "material_now_playing", Context.MODE_PRIVATE).getString("display_font", ""));
+                font.setSelection(0);
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> assertEquals("default", activity.getSharedPreferences(
+                    "material_now_playing", Context.MODE_PRIVATE).getString("display_font", "")));
+        }
+    }
+
+    @Test public void bundledFontsAreServedOnlyFromTheTrustedOriginAndCatalog() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                String origin = "http://127.0.0.1:9000";
+                for (int i = 1; i < DisplayFonts.KEYS.length; i++) {
+                    String path = DisplayFonts.REQUEST_PREFIX + DisplayFonts.KEYS[i] + "/regular.ttf";
+                    android.webkit.WebResourceResponse response = activity.bundledFontResponse(origin, origin + path);
+                    assertNotNull(path, response);
+                    assertEquals(200, response.getStatusCode());
+                    try (java.io.InputStream data = response.getData()) {
+                        assertEquals(0, data.read());
+                        assertEquals(1, data.read());
+                        assertEquals(0, data.read());
+                        assertEquals(0, data.read());
+                    } catch (java.io.IOException e) {
+                        throw new AssertionError(path, e);
+                    }
+                    assertNull(activity.bundledFontResponse(origin, "https://example.org" + path));
+                    assertNull(activity.bundledFontResponse(origin, origin + path + "?other=1"));
+                }
+                assertNull(activity.bundledFontResponse(origin, origin + DisplayFonts.REQUEST_PREFIX + "../other"));
+                assertNull(activity.bundledFontResponse(origin, origin + DisplayFonts.REQUEST_PREFIX + "arya/OFL.txt"));
             });
         }
     }
