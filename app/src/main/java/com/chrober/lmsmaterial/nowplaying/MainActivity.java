@@ -412,7 +412,11 @@ public final class MainActivity extends Activity {
         fontSpinner.setTag("settings:" + KEY_DISPLAY_FONT);
         fontSpinner.setContentDescription("Display font");
         bindDisplayFontSpinner(fontSpinner);
-        add(content, framedControl(fontSpinner), 4, 8);
+        add(content, framedControl(fontSpinner), 4, 6);
+        Button manageFonts=button(OnlineFontBrowser.BROWSE_LABEL);
+        manageFonts.setTag("settings:manage_online_fonts");
+        manageFonts.setOnClickListener(v -> openFontManager(fontSpinner));
+        add(content,manageFonts,0,8);
         CheckBox backgroundCheckbox = displayCheckbox("Show background image",
                 prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
         add(content, backgroundCheckbox, 0, 6);
@@ -724,44 +728,73 @@ public final class MainActivity extends Activity {
         return adapter;
     }
 
+    private void openFontManager(Spinner spinner) {
+        DownloadedFontStore store=new DownloadedFontStore(getFilesDir());
+        new OnlineFontBrowser(this,store,new OnlineFontBrowser.Listener(){
+            @Override public void removed(List<String> keys){
+                if(keys.contains(prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT)))
+                    prefs.edit().putString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT).apply();
+            }
+            @Override public void closed(){
+                bindDisplayFontSpinner(spinner);
+            }
+        }).show();
+    }
+
     private void bindDisplayFontSpinner(Spinner spinner) {
-        DownloadedFontStore store = new DownloadedFontStore(getFilesDir());
-        List<String[]> options = new ArrayList<>();
-        for (int i=1;i<DisplayFonts.KEYS.length;i++)
+        DownloadedFontStore store=new DownloadedFontStore(getFilesDir());
+        List<String[]> options=new ArrayList<>();
+        for(int i=0;i<DisplayFonts.KEYS.length;i++)
             options.add(new String[]{DisplayFonts.KEYS[i],DisplayFonts.LABELS[i]});
-        for (DownloadedFontStore.Font font:store.installed())
-            options.add(new String[]{font.key(),font.family});
-        java.util.Collections.sort(options,(a,b)->a[1].compareToIgnoreCase(b[1]));
-        options.add(0,new String[]{DisplayFonts.DEFAULT,DisplayFonts.LABELS[0]});
-        options.add(1,new String[]{"",OnlineFontBrowser.BROWSE_LABEL});
+        List<DownloadedFontStore.Font> downloaded=store.installed();
+        java.util.Collections.sort(downloaded,(a,b)->{
+            int cmp=a.family.compareToIgnoreCase(b.family);
+            return cmp==0?a.id.compareTo(b.id):cmp;
+        });
+        if(!downloaded.isEmpty()){
+            options.add(new String[]{null,"Downloaded fonts"});
+            for(DownloadedFontStore.Font font:downloaded)
+                options.add(new String[]{font.key(),font.family});
+        }
         List<String> labels=new ArrayList<>();
         for(String[] option:options)labels.add(option[1]);
         String saved=prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT);
         int selected=0;
         for(int i=0;i<options.size();i++)if(saved.equals(options.get(i)[0]))selected=i;
+        if(!saved.equals(options.get(selected)[0]))
+            prefs.edit().putString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT).apply();
+        ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels){
+            @Override public boolean areAllItemsEnabled(){return downloaded.isEmpty();}
+            @Override public boolean isEnabled(int position){return options.get(position)[0]!=null;}
+            @Override public View getView(int position,View convertView,ViewGroup parent){
+                TextView view=(TextView)super.getView(position,convertView,parent);
+                view.setTextColor(TEXT);view.setTextSize(17);return view;
+            }
+            @Override public View getDropDownView(int position,View convertView,ViewGroup parent){
+                TextView view=(TextView)super.getDropDownView(position,convertView,parent);
+                boolean heading=!isEnabled(position);
+                view.setTextSize(heading?13:17);
+                view.setTypeface(android.graphics.Typeface.DEFAULT,heading?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
+                view.setEnabled(!heading);
+                view.setAlpha(heading?0.65f:1f);
+                return view;
+            }
+        };
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setOnItemSelectedListener(null);
-        spinner.setAdapter(themedSpinnerAdapter(labels));
+        spinner.setAdapter(adapter);
         spinner.setSelection(selected);
         spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             @Override public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){
                 if(pos<0||pos>=options.size())return;
-                if(pos==1){
+                String key=options.get(pos)[0];
+                if(key!=null)prefs.edit().putString(KEY_DISPLAY_FONT,key).apply();
+                else {
                     String active=prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT);
                     int current=0;
                     for(int i=0;i<options.size();i++)if(active.equals(options.get(i)[0]))current=i;
                     spinner.setSelection(current,false);
-                    new OnlineFontBrowser(MainActivity.this,store,new OnlineFontBrowser.Listener(){
-                        @Override public void selected(String key){
-                            prefs.edit().putString(KEY_DISPLAY_FONT,key).apply();
-                            bindDisplayFontSpinner(spinner);
-                        }
-                        @Override public void removed(List<String> keys){
-                            if(keys.contains(prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT)))
-                                prefs.edit().putString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT).apply();
-                            bindDisplayFontSpinner(spinner);
-                        }
-                    }).show();
-                }else prefs.edit().putString(KEY_DISPLAY_FONT,options.get(pos)[0]).apply();
+                }
             }
             @Override public void onNothingSelected(AdapterView<?> parent){}
         });

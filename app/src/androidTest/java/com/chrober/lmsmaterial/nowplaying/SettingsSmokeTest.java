@@ -502,12 +502,15 @@ public final class SettingsSmokeTest {
                 android.widget.Spinner font = activity.findViewById(android.R.id.content)
                         .findViewWithTag("settings:display_font");
                 assertNotNull(font);
-                assertEquals(15, font.getCount());
+                assertEquals(14, font.getCount());
                 assertEquals("Default (Material Skin)", font.getSelectedItem());
-                assertEquals("Manage online fonts…", font.getItemAtPosition(1));
+                View manage=activity.findViewById(android.R.id.content)
+                        .findViewWithTag("settings:manage_online_fonts");
+                assertTrue(manage instanceof Button);
+                assertEquals("Manage online fonts…",((Button)manage).getText().toString());
                 for (int i=1;i<DisplayFonts.LABELS.length;i++)
-                    assertEquals(DisplayFonts.LABELS[i], font.getItemAtPosition(i+1));
-                font.setSelection(DisplayFonts.index("instrument-serif")+1);
+                    assertEquals(DisplayFonts.LABELS[i], font.getItemAtPosition(i));
+                font.setSelection(DisplayFonts.index("instrument-serif"));
             });
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             scenario.recreate();

@@ -50,8 +50,8 @@ final class OnlineFontBrowser {
     private volatile boolean closed;
     private boolean scrolling;
     interface Listener {
-        void selected(String key);
         void removed(List<String> keys);
+        void closed();
     }
 
     private final Activity activity;
@@ -71,7 +71,7 @@ final class OnlineFontBrowser {
 
     private static final class Entry {
         final String id,name,category;
-        final boolean installed;
+        boolean installed;
         Entry(String id,String name,String category,boolean installed) {
             this.id=id;this.name=name;this.category=category;this.installed=installed;
         }
@@ -145,6 +145,7 @@ final class OnlineFontBrowser {
         dialog.setOnDismissListener(d -> {
             closed=true;previewHandler.removeCallbacks(previewTask);
             if(session!=null)session.cancel();
+            listener.closed();
         });
         allowOnline.setOnCheckedChangeListener((v,checked) -> {
             if(changingPermission)return;
@@ -368,7 +369,7 @@ final class OnlineFontBrowser {
                         .getString("display_font","default");
                 labels.add(e.name+"  ·  "+formatBytes(sizes.containsKey(e.id)?sizes.get(e.id):0)
                         +((DownloadedFontStore.KEY_PREFIX+e.id).equals(active)?"  ·  Active font":""));
-            }else labels.add(e.name+(e.installed?"  ·  Installed":cat.isEmpty()?"":"  ·  "+cat));
+            }else labels.add(browseLabel(e));
         }
         adapter.setNotifyOnChange(false);
         adapter.clear();adapter.addAll(labels);adapter.notifyDataSetChanged();
@@ -378,6 +379,25 @@ final class OnlineFontBrowser {
                     +(online()?"":" · Online access disabled"));
             updateChecks();
         }else schedulePreviews();
+    }
+
+    private static String browseLabel(Entry e){
+        String cat=e.category.replace('-',' ');
+        return e.name+(e.installed?"  ·  Installed":cat.isEmpty()?"":"  ·  "+cat);
+    }
+
+    // Only the status of an existing row changes on install/remove. Do not
+    // replace the adapter, clear the list, or change selection/scroll position.
+    private void updateBrowseRow(Entry entry,boolean installedNow) {
+        entry.installed=installedNow;
+        for(Entry e:visible)if(e.id.equals(entry.id))e.installed=installedNow;
+        installedTab.setText("Installed ("+installed.size()+")");
+        if(installedMode){filter();return;}
+        for(int i=0;i<list.getChildCount();i++){
+            int position=list.getFirstVisiblePosition()+i;
+            if(position>=0&&position<visible.size()&&entry.id.equals(visible.get(position).id))
+                adapter.getView(position,list.getChildAt(i),list);
+        }
     }
 
     private static String formatBytes(long bytes) {
@@ -392,6 +412,7 @@ final class OnlineFontBrowser {
                 View row=super.getView(pos,recycled,parent);
                 TextView sample=row.findViewById(android.R.id.text2);
                 Entry entry=pos<visible.size()?visible.get(pos):null;
+                if(entry!=null)((TextView)row.findViewById(android.R.id.text1)).setText(browseLabel(entry));
                 sample.setTypeface(android.graphics.Typeface.DEFAULT);
                 sample.setVisibility(showPreviews.isChecked()?View.VISIBLE:View.GONE);
                 if(entry!=null&&showPreviews.isChecked()){
@@ -516,7 +537,7 @@ final class OnlineFontBrowser {
         WORKER.execute(() -> {
             try{
                 DownloadedFontStore.Plan plan=DownloadedFontStore.prepare(entry.id,request);
-                postOnline(request,() -> {setBusy(false);status.setText("Font ready to download");download(entry,plan);});
+                postOnline(request,() -> download(entry,plan));
             }catch(Exception e){
                 postOnline(request,() -> {setBusy(false);
                     if(e.getMessage()!=null&&e.getMessage().contains("No compatible static")){
@@ -529,47 +550,50 @@ final class OnlineFontBrowser {
     private void download(Entry entry,DownloadedFontStore.Plan plan) {
         if(!online())return;
         final FontsourceClient.Session request=session;
-        new AlertDialog.Builder(activity).setTitle(entry.name)
-                .setMessage("Download this font for offline use? It will become the selected display font."
-                        +(plan.faces.size()>10?" This font contains "+plan.faces.size()+" separate faces and may take longer.":""))
-                .setNegativeButton("Cancel",null).setPositiveButton("Download",(d,w)->{
-            if(!online()||session!=request)return;
-            setBusy(true);
-            status.setText("Downloading "+entry.name+"…");
-            dialog.setCancelable(false);
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
-            WORKER.execute(() -> {
-                try{
-                    DownloadedFontStore.Font font=store.install(plan,request,(done,total)->
-                            postOnline(request,() -> status.setText("Downloading "+entry.name+" · "+done+"/"+total+" files")));
-                    postOnline(request,() -> {listener.selected(font.key());dialog.dismiss();});
-                }catch(Exception e){
-                    postOnline(request,() -> {
-                        setBusy(false);dialog.setCancelable(true);
-                        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
-                        status.setText("Download failed. "+(e.getMessage()==null?"Try again.":e.getMessage()));
-                    });
-                }
-            });
-        }).show();
+        setBusy(true);
+        status.setText("Downloading "+entry.name+"…");
+        WORKER.execute(() -> {
+            try{
+                DownloadedFontStore.Font font=store.install(plan,request,(done,total)->
+                        postOnline(request,() -> status.setText("Downloading "+entry.name+" · "+done+"/"+total+" files")));
+                List<DownloadedFontStore.Font> saved=store.installed();
+                long bytes=store.size(font.id);
+                postOnline(request,() -> {
+                    installed=saved;sizes.put(font.id,bytes);
+                    updateBrowseRow(entry,true);
+                    setBusy(false);
+                    status.setText(font.family+" installed");
+                });
+            }catch(Exception e){
+                postOnline(request,() -> {
+                    setBusy(false);
+                    status.setText("Download failed. "+(e.getMessage()==null?"Try again.":e.getMessage()));
+                });
+            }
+        });
     }
     private void manage(Entry entry) {
-        new AlertDialog.Builder(activity).setTitle(entry.name)
-                .setItems(new String[]{"Use font","Remove downloaded font"},(d,which)->{
-                    if(which==0){listener.selected(DownloadedFontStore.KEY_PREFIX+entry.id);dialog.dismiss();}
-                    else new AlertDialog.Builder(activity).setTitle("Remove "+entry.name+"?")
-                            .setNegativeButton("Cancel",null).setPositiveButton("Remove",(confirm,w)->{
-                        localBusy=true;setBusy(true);
-                        WORKER.execute(() -> {
-                            boolean removed=store.remove(entry.id);
-                            List<DownloadedFontStore.Font> remaining=store.installed();
-                            post(() -> {
-                                installed=remaining;localBusy=false;setBusy(false);
-                                if(removed){sizes.remove(entry.id);listener.removed(Collections.singletonList(DownloadedFontStore.KEY_PREFIX+entry.id));}
-                                filter();status.setText(removed?"Font removed":"Could not remove font");
-                            });
+        new AlertDialog.Builder(activity).setTitle("Remove "+entry.name+"?")
+                .setMessage("Remove this downloaded font? If it is the active font, Material Skin's default will be used.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Remove",(confirm,w)->{
+                    localBusy=true;setBusy(true);
+                    dialog.setCancelable(false);
+                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+                    WORKER.execute(() -> {
+                        boolean removed=store.remove(entry.id);
+                        List<DownloadedFontStore.Font> remaining=store.installed();
+                        post(() -> {
+                            installed=remaining;localBusy=false;setBusy(false);
+                            dialog.setCancelable(true);
+                            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                            if(removed){
+                                sizes.remove(entry.id);
+                                listener.removed(Collections.singletonList(DownloadedFontStore.KEY_PREFIX+entry.id));
+                                updateBrowseRow(entry,false);
+                            }
+                            status.setText(removed?"Font removed":"Could not remove font");
                         });
-                    }).show();
-                }).setNegativeButton("Cancel",null).show();
+                    });
+                }).show();
     }
 }

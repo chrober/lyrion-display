@@ -8,7 +8,7 @@ Lyrion Display connects to the Lyrion Music Server you choose, and displays its 
 
 ## Optional online fonts (v0.6.0 and later)
 
-Online access is disabled by default, including when upgrading from a version that did not have this permission. In Settings → Display font → Manage online fonts…, you can explicitly enable it after reading the notice. This is a voluntary choice to use the online feature. You can use the app, its built-in fonts and already downloaded fonts without enabling it. Withdraw permission at any time using **Allow online font access** in the same dialog. Withdrawal blocks further font requests, invalidates the previous session and requests cancellation of active connections; it cannot undo data already transmitted. No online font requests are made on startup, during playback, or solely because an installed font is selected.
+Online access is disabled by default, including when upgrading from a version that did not have this permission. In Settings → Manage online fonts…, you can explicitly enable it after reading the notice. This is a voluntary choice to use the online feature. You can use the app, its built-in fonts and already downloaded fonts without enabling it. Withdraw permission at any time using **Allow online font access** in the same dialog. Withdrawal blocks further font requests, invalidates the previous session and requests cancellation of active connections; it cannot undo data already transmitted. No online font requests are made on startup, during playback, or solely because an installed font is selected.
 
 When enabled, the application makes direct HTTPS requests for:
 
