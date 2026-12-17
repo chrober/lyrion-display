@@ -72,6 +72,7 @@ public final class MainActivity extends Activity {
     private static final String KEY_SHOW_PLAYER_NAME = "show_player_name";
     private static final String KEY_SHOW_TRACK_NUMBER = "show_track_number";
     private static final String KEY_SHOW_BACKGROUND_IMAGE = "show_background_image";
+    private static final String KEY_DISPLAY_FONT = "display_font";
     private static final String KEY_COVER_TRANSITION = "cover_transition";
     private static final String KEY_BACKGROUND_TRANSITION = "background_transition";
     private static final String KEY_TRACK_TEXT_TRANSITION = "track_text_transition";
@@ -406,6 +407,22 @@ public final class MainActivity extends Activity {
                         : "Accent follows Material Skin's current album cover.",
                     14, SUBTEXT, false), 0, 8);
         }
+        add(content, label("Display font", 15, SUBTEXT, false), 3, 0);
+        Spinner fontSpinner = new Spinner(this);
+        fontSpinner.setTag("settings:" + KEY_DISPLAY_FONT);
+        fontSpinner.setContentDescription("Display font");
+        List<String> fonts = new ArrayList<>();
+        for (String font : DisplayFonts.LABELS) fonts.add(font);
+        fontSpinner.setAdapter(themedSpinnerAdapter(fonts));
+        fontSpinner.setSelection(DisplayFonts.index(prefs.getString(KEY_DISPLAY_FONT, DisplayFonts.DEFAULT)));
+        fontSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos >= 0 && pos < DisplayFonts.KEYS.length)
+                    prefs.edit().putString(KEY_DISPLAY_FONT, DisplayFonts.KEYS[pos]).apply();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        add(content, framedControl(fontSpinner), 4, 8);
         CheckBox backgroundCheckbox = displayCheckbox("Show background image",
                 prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
         add(content, backgroundCheckbox, 0, 6);
@@ -1093,6 +1110,17 @@ public final class MainActivity extends Activity {
         // actual Material Skin page is verified. No raw HTTP error is exposed.
         root.addView(browser, 0, new FrameLayout.LayoutParams(-1, -1));
         browser.setWebViewClient(new WebViewClient() {
+            // Serve only the packaged font files from the trusted Material
+            // origin. Do not enable file access, CORS or external networking.
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view,
+                    WebResourceRequest request) {
+                if (request.isForMainFrame() || !"GET".equals(request.getMethod())) return null;
+                return bundledFontResponse(trustedServer, request.getUrl().toString());
+            }
+            @SuppressWarnings("deprecation")
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+                return bundledFontResponse(trustedServer, url);
+            }
             // Material Skin is view-only. Never let its page navigate the main
             // frame to another origin, including via a JavaScript redirect.
             @Override public boolean shouldOverrideUrlLoading(WebView view,
@@ -1220,6 +1248,21 @@ public final class MainActivity extends Activity {
                 || path.endsWith("/np-only.html"));
     }
 
+    private WebResourceResponse bundledFontResponse(String trustedServer, String url) {
+        if (!ServerAddress.isAllowedMaterialNavigation(trustedServer, url)) return null;
+        Uri uri = Uri.parse(url);
+        if (uri.getEncodedQuery() != null || uri.getEncodedFragment() != null) return null;
+        String path = DisplayFonts.assetForPath(uri.getEncodedPath());
+        if (path == null) return null;
+        try {
+            return new WebResourceResponse("font/ttf", null, getAssets().open(path));
+        } catch (java.io.IOException e) {
+            // A missing bundled file must not cause a network request.
+            return new WebResourceResponse("font/ttf", null, 404, "Not Found",
+                    java.util.Collections.emptyMap(), new java.io.ByteArrayInputStream(new byte[0]));
+        }
+    }
+
     private String displayOptionsScript() {
         return NowPlayingDisplayOptions.script(
                 prefs.getInt(KEY_COLOR_USAGE, MaterialTheme.COLOR_COVER),
@@ -1230,7 +1273,8 @@ public final class MainActivity extends Activity {
                 prefs.getBoolean(KEY_SHOW_PLAYER_NAME, false),
                 prefs.getBoolean(KEY_SHOW_TRACK_NUMBER, false),
                 prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true),
-                prefs.getBoolean(KEY_SHOW_ARTIST_CONTEXT, true));
+                prefs.getBoolean(KEY_SHOW_ARTIST_CONTEXT, true),
+                prefs.getString(KEY_DISPLAY_FONT, DisplayFonts.DEFAULT));
     }
 
     /**

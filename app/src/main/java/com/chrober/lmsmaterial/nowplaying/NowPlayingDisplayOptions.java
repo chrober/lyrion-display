@@ -18,7 +18,17 @@ final class NowPlayingDisplayOptions {
             boolean showTechnicalInfo, boolean showPlaylistPosition, boolean showClock,
             boolean showPlayerName, boolean showTrackNumber, boolean showBackgroundImage,
             boolean showArtistContext) {
+        return script(colorUsage, showProgress, showTechnicalInfo, showPlaylistPosition,
+                showClock, showPlayerName, showTrackNumber, showBackgroundImage,
+                showArtistContext, DisplayFonts.DEFAULT);
+    }
+
+    static String script(int colorUsage, boolean showProgress,
+            boolean showTechnicalInfo, boolean showPlaylistPosition, boolean showClock,
+            boolean showPlayerName, boolean showTrackNumber, boolean showBackgroundImage,
+            boolean showArtistContext, String displayFont) {
         StringBuilder css = new StringBuilder();
+        DisplayFonts.appendCss(css, displayFont);
         if (!showProgress) {
             // Hide progress independently of the technical/queue row.
             // Reclaim its reserved space only on the expanded Now Playing page.
