@@ -608,4 +608,151 @@ public final class SettingsSmokeTest {
                     .edit().remove("display_font").commit();
         }
     }
+
+    @Test public void fontBrowserDpadEscapesAndRestoresSelection() throws Exception {
+        Context context=ApplicationProvider.getApplicationContext();
+        android.app.Instrumentation instrumentation=InstrumentationRegistry.getInstrumentation();
+        android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
+        java.io.File cacheFile=new java.io.File(context.getFilesDir(),"fontsource-catalogue.json");
+        // Fresh local catalogue and disabled previews: no real provider requests.
+        byte[] previous=null;
+        if(cacheFile.exists())try(java.io.FileInputStream in=new java.io.FileInputStream(cacheFile)){
+            previous=FontsourceClient.read(in,FontsourceClient.MAX_JSON+4096);
+        }
+        java.io.File dir=java.io.File.createTempFile("navigation-fonts-","",context.getCacheDir());
+        assertTrue(dir.delete());assertTrue(dir.mkdir());
+        DownloadedFontStore store=new DownloadedFontStore(dir);
+        try{
+            prefs.edit().clear().commit();
+            FontsourceConsent consent=new FontsourceConsent(context);
+            consent.setEnabled(true);
+            consent.setPreviewsEnabled(false);
+            org.json.JSONArray fonts=new org.json.JSONArray();
+            for(int i=0;i<80;i++){
+                String id=String.format(java.util.Locale.ROOT,"navigation-font-%02d",i);
+                String family=String.format(java.util.Locale.ROOT,"Navigation Font %02d",i);
+                fonts.put(new org.json.JSONObject().put("id",id).put("family",family)
+                        .put("type","google").put("category","serif"));
+                if(i<3){
+                    java.io.File fontDir=new java.io.File(new java.io.File(dir,"downloaded-fonts"),id);
+                    assertTrue(fontDir.mkdirs());
+                    for(String name:new String[]{"0.woff","0.woff2","LICENSE"})
+                        try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(fontDir,name))){
+                            out.write(new byte[]{1,2,3});
+                        }
+                    org.json.JSONObject face=new org.json.JSONObject().put("weight",400)
+                            .put("range","U+0000-00FF").put("woff","0.woff").put("woff2","0.woff2");
+                    org.json.JSONObject font=new org.json.JSONObject().put("id",id)
+                            .put("family",family).put("version","5.0.0")
+                            .put("faces",new org.json.JSONArray().put(face));
+                    try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(fontDir,"font.json"))){
+                        out.write(font.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                }
+            }
+            new FontCatalogueCache(context.getFilesDir()).refresh((u,t,l)->
+                    new FontsourceClient.Response(200,"navigation-test",
+                            fonts.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                    true,System.currentTimeMillis());
+            instrumentation.setInTouchMode(false);
+            try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+                OnlineFontBrowser[] browser=new OnlineFontBrowser[1];
+                scenario.onActivity(activity->{
+                    browser[0]=new OnlineFontBrowser(activity,store,new OnlineFontBrowser.Listener(){
+                        @Override public void removed(java.util.List<String> keys){}
+                        @Override public void closed(){}
+                    });
+                    browser[0].show();
+                });
+                OnlineFontBrowser b=browser[0];
+                android.app.AlertDialog dialog=fontBrowserField(b,"dialog",android.app.AlertDialog.class);
+                android.widget.ListView list=fontBrowserField(b,"list",android.widget.ListView.class);
+                Button jump=fontBrowserField(b,"jumpTo",Button.class);
+                View category=fontBrowserField(b,"category",View.class);
+                Button installed=fontBrowserField(b,"installedTab",Button.class);
+                Button selectAll=fontBrowserField(b,"selectAll",Button.class);
+                Button remove=fontBrowserField(b,"removeSelected",Button.class);
+                try{
+                    boolean[] ready={false};
+                    for(int i=0;i<100&&!ready[0];i++){
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->ready[0]=list.getCount()==80&&jump.isEnabled());
+                        if(!ready[0])android.os.SystemClock.sleep(50);
+                    }
+                    assertTrue("Fixture catalogue did not load",ready[0]);
+                    scenario.onActivity(a->{
+                        assertTrue(list.requestFocus());
+                        list.setSelectionFromTop(35,0);
+                    });
+                    instrumentation.waitForIdleSync();
+                    int[] top={0};
+                    scenario.onActivity(a->{
+                        assertEquals(35,list.getSelectedItemPosition());
+                        assertNotNull(list.getSelectedView());
+                        top[0]=list.getSelectedView().getTop();
+                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_LEFT);
+                        assertTrue("Left must focus Jump to directly",jump.hasFocus());
+                        assertTrue(list.requestFocus());
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertEquals(35,list.getSelectedItemPosition());
+                        assertEquals(top[0],list.getSelectedView().getTop());
+                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+                        assertTrue("Right must focus category directly",category.hasFocus());
+                        assertTrue(list.requestFocus());
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertEquals(35,list.getSelectedItemPosition());
+                        assertEquals(top[0],list.getSelectedView().getTop());
+                        installed.performClick();
+                        assertEquals(3,list.getCount());
+                        assertTrue(list.requestFocus());
+                        list.setSelection(1);
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_LEFT);
+                        assertTrue(selectAll.hasFocus());
+                        assertTrue(list.requestFocus());
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertEquals(1,list.getSelectedItemPosition());
+                        assertFalse(remove.isEnabled());
+                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+                        assertTrue("Disabled Remove selected falls back to Select all",selectAll.hasFocus());
+                        selectAll.performClick();
+                        assertTrue(remove.isEnabled());
+                        assertTrue(list.requestFocus());
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+                        assertTrue("Right must focus enabled Remove selected",remove.hasFocus());
+                    });
+                }finally{scenario.onActivity(a->dialog.dismiss());}
+            }
+        }finally{
+            prefs.edit().clear().commit();
+            if(previous==null)cacheFile.delete();
+            else try(java.io.FileOutputStream out=new java.io.FileOutputStream(cacheFile)){out.write(previous);}
+            for(int i=0;i<3;i++)store.remove(String.format(java.util.Locale.ROOT,"navigation-font-%02d",i));
+            new java.io.File(dir,"downloaded-fonts").delete();
+            dir.delete();
+        }
+    }
+
+    private static <T> T fontBrowserField(OnlineFontBrowser browser,String name,Class<T> type)
+            throws ReflectiveOperationException {
+        java.lang.reflect.Field field=OnlineFontBrowser.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return type.cast(field.get(browser));
+    }
+
+    private static void fontBrowserKey(android.app.AlertDialog dialog,int key){
+        assertTrue(dialog.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,key)));
+        dialog.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,key));
+    }
 }
