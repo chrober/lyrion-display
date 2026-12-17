@@ -216,7 +216,7 @@ final class OnlineFontBrowser {
 
     private void showPrivacyInformation() {
         new AlertDialog.Builder(activity).setTitle("Privacy information")
-                .setMessage(localPrivacyNotice()+"\\n\\nFull privacy notice: "+FontsourceConsent.POLICY_URL)
+                .setMessage(localPrivacyNotice()+"\n\nPublic privacy notice: "+FontsourceConsent.POLICY_URL)
                 .setPositiveButton("Close",null)
                 .setNeutralButton("Open full notice",(d,w)->{
                     // Explicit user action opens a separate browser; the app
