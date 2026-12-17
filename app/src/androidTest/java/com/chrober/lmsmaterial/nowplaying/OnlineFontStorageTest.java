@@ -157,42 +157,38 @@ public final class OnlineFontStorageTest {
         catch(IOException expected){assertEquals("Online font access is disabled",expected.getMessage());}
     }
 
-    @Test public void previewPreferencePersistsIndependentlyOfOnlinePermission() throws Exception {
+    @Test public void legacyUiPreferencesAreRemovedWithoutChangingConsent() throws Exception {
         android.content.Context context=ApplicationProvider.getApplicationContext();
         android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
         prefs.edit().clear().commit();
         try{
             FontsourceConsent consent=new FontsourceConsent(context);
-            assertFalse(consent.previewsEnabled());
-            consent.setPreviewsEnabled(true);
-            assertTrue(new FontsourceConsent(context).previewsEnabled());
-            assertFalse(new FontsourceConsent(context).enabled());
             consent.setEnabled(true);
-            consent.setEnabled(false);
+            FontsourceClient.Session session=consent.session();
+            prefs.edit().putBoolean("show_previews",true).putString("font_category","handwriting").commit();
             FontsourceConsent reopened=new FontsourceConsent(context);
-            assertTrue(reopened.previewsEnabled());
-            assertFalse(reopened.enabled());
-            assertPermissionDenied(reopened.session());
-            reopened.setPreviewsEnabled(false);
-            assertFalse(new FontsourceConsent(context).previewsEnabled());
-        }finally{prefs.edit().clear().commit();}
-    }
+            assertTrue(reopened.enabled());
+            assertFalse(prefs.contains("show_previews"));
+            assertFalse(prefs.contains("font_category"));
+            try{session.get("http://invalid.test/",null,1024);fail();}
+            catch(IOException expected){assertEquals("Unexpected font provider URL",expected.getMessage());}
 
-    @Test public void categoryPreferencePersistsAndUnknownValuesFallBackToAll() {
-        android.content.Context context=ApplicationProvider.getApplicationContext();
-        android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
-        prefs.edit().clear().commit();
-        try{
-            FontsourceConsent consent=new FontsourceConsent(context);
-            assertEquals("all",consent.category());
-            consent.setCategory("handwriting");
-            assertEquals("handwriting",new FontsourceConsent(context).category());
-            consent.setEnabled(true);
-            consent.setEnabled(false);
-            assertEquals("handwriting",new FontsourceConsent(context).category());
-            assertFalse(consent.enabled());
-            consent.setCategory("unknown");
-            assertEquals("all",consent.category());
+            OnlineFontBrowser.SessionOptions options=new OnlineFontBrowser.SessionOptions();
+            assertFalse(options.showPreviews);
+            assertEquals("all",options.category);
+            options.showPreviews=true;
+            options.setCategory("handwriting");
+            reopened.setEnabled(false);
+            assertTrue(options.showPreviews);
+            assertEquals("handwriting",options.category);
+            assertPermissionDenied(session);
+            OnlineFontBrowser.SessionOptions fresh=new OnlineFontBrowser.SessionOptions();
+            assertFalse(fresh.showPreviews);
+            assertEquals("all",fresh.category);
+            options.setCategory("unknown");
+            assertEquals("all",options.category);
+            assertFalse(prefs.contains("show_previews"));
+            assertFalse(prefs.contains("font_category"));
         }finally{prefs.edit().clear().commit();}
     }
 }
