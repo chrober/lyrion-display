@@ -29,9 +29,57 @@ final class DownloadedFontStore {
         String key() { return KEY_PREFIX + id; }
     }
 
-    private static boolean rangeValid(String range) {
-        return range != null && range.length() <= 20000 && range.matches(
-                "(?i)U[+][0-9a-f?]{1,6}(?:-[0-9a-f]{1,6})?(?:\\s*,\\s*U[+][0-9a-f?]{1,6}(?:-[0-9a-f]{1,6})?)*");
+    static boolean rangeValid(String range) {
+        if (range == null || range.isEmpty() || range.length() > 20000) return false;
+        // Validate each token independently: complex CJK ranges can overflow
+        // the Java regex stack when matched with nested repeated groups.
+        for (String token : range.split(",", -1)) {
+            if (!token.trim().matches("(?i)U[+][0-9a-f?]{1,6}(?:-[0-9a-f]{1,6})?"))
+                return false;
+        }
+        return true;
+    }
+
+    static String subsetFileKey(String key) throws IOException {
+        if (FontsourceClient.safeId(key)) return key;
+        if (key != null && key.matches("\\[[0-9]{1,4}\\]"))
+            return key.substring(1,key.length()-1);
+        throw new IOException("Invalid font subset");
+    }
+
+    static String subsetRange(JSONObject ranges, String key) throws IOException {
+        String file = subsetFileKey(key);
+        String range = ranges.optString(key, "");
+        if (!rangeValid(range)) range = ranges.optString(file, "");
+        if (!rangeValid(range) && file.matches("[0-9]{1,4}"))
+            range = ranges.optString("[" + file + "]", "");
+        if (!rangeValid(range)) throw new IOException("Missing or invalid Unicode range for " + file);
+        return range;
+    }
+
+    static final class Face {
+        final int weight;
+        final String subset, range, woff, woff2, ttf;
+        Face(int weight, String subset, String range, String woff, String woff2, String ttf) {
+            this.weight=weight;this.subset=subset;this.range=range;
+            this.woff=woff;this.woff2=woff2;this.ttf=ttf;
+        }
+    }
+
+    static final class Plan {
+        final String id, family, version;
+        final List<Face> faces;
+        Plan(String id,String family,String version,List<Face> faces) {
+            this.id=id;this.family=family;this.version=version;this.faces=faces;
+        }
+        Face preview() {
+            Face best=null;
+            for(Face f:faces) {
+                if(!"latin".equals(f.subset)) continue;
+                if(best==null||Math.abs(f.weight-400)<Math.abs(best.weight-400)) best=f;
+            }
+            return best;
+        }
     }
     private static boolean versionValid(String value) {
         return value != null && value.matches("5\\.[0-9]+\\.[0-9]+");
@@ -153,11 +201,8 @@ final class DownloadedFontStore {
         if(length!=bytes.length) throw new IOException("Truncated font");
     }
 
-    synchronized Font install(String id, FontsourceClient.Transport transport) throws Exception {
+    static Plan prepare(String id, FontsourceClient.Transport transport) throws Exception {
         if(!FontsourceClient.safeId(id)) throw new IOException("Invalid font ID");
-        Font existing=load(id);
-        if(existing!=null) return existing;
-        if(DisplayFonts.index(id)!=0) throw new IOException("Font already built in");
         JSONObject detail=new JSONObject(transport.get("https://api.fontsource.org/v1/fonts/"+id,
                 null,FontsourceClient.MAX_JSON).text());
         String family=detail.getString("family");
@@ -173,44 +218,99 @@ final class DownloadedFontStore {
             if(v!=null&&v.optJSONObject("normal")!=null&&v.getJSONObject("normal").length()>0)
                 available.add(Integer.parseInt(k));
         }
-        if(available.isEmpty()) throw new IOException("No compatible static font package is available");
+        if(available.isEmpty()) throw new IOException("No compatible static v5 font package is available");
         int regular=nearest(available,400), medium=nearest(available,500);
         List<Integer> weights=new ArrayList<>();
         weights.add(regular); if(medium!=regular) weights.add(medium);
+        List<Face> faces=new ArrayList<>();String version=null;
+        JSONObject pinnedRanges=null;
+        for(int weight:weights){
+            JSONObject normal=variants.getJSONObject(String.valueOf(weight)).getJSONObject("normal");
+            List<String> subsets=new ArrayList<>();
+            Iterator<String> iterator=normal.keys();
+            while(iterator.hasNext())subsets.add(iterator.next());
+            // Keep numbered faces ordered and place Latin last, as in Fontsource CSS.
+            java.util.Collections.sort(subsets,(a,b)->{
+                String x=a.replace("[","").replace("]",""),y=b.replace("[","").replace("]","");
+                if(x.equals(y))return a.compareTo(b);
+                boolean xn=x.matches("[0-9]{1,4}"),yn=y.matches("[0-9]{1,4}");
+                if(xn&&yn)return Integer.compare(Integer.parseInt(x),Integer.parseInt(y));
+                if(xn!=yn)return xn?-1:1;
+                if("latin".equals(x))return 1;if("latin".equals(y))return -1;
+                return x.compareTo(y);
+            });
+            java.util.HashSet<String> seen=new java.util.HashSet<>();
+            for(String key:subsets){
+                String subset=subsetFileKey(key);
+                if(!seen.add(subset))throw new IOException("Duplicate font subset");
+                JSONObject urls=normal.getJSONObject(key).getJSONObject("url");
+                String woff=urls.getString("woff"),woff2=urls.getString("woff2");
+                String v=exactVersion(woff,id,subset,weight,"woff");
+                if(!v.equals(exactVersion(woff2,id,subset,weight,"woff2"))
+                        ||(version!=null&&!version.equals(v)))throw new IOException("Mixed font package versions");
+                version=v;
+                String range;
+                try { range=subsetRange(ranges,key); }
+                catch(IOException missing) {
+                    // Legacy catalogue metadata can omit a numbered range.
+                    // Read the exact package's unicode.json before downloading fonts.
+                    if(pinnedRanges==null)pinnedRanges=new JSONObject(transport.get(
+                            "https://cdn.jsdelivr.net/npm/@fontsource/"+id+"@"+version+"/unicode.json",
+                            null,FontsourceClient.MAX_JSON).text());
+                    range=subsetRange(pinnedRanges,key);
+                }
+                String ttf=urls.optString("ttf","");
+                if(!ttf.isEmpty()) {
+                    try {if(!v.equals(exactVersion(ttf,id,subset,weight,"ttf")))ttf="";}
+                    catch(IOException unsupported){ttf="";}
+                }
+                if(faces.size()>=1000)throw new IOException("Too many font subsets");
+                faces.add(new Face(weight,subset,range,woff,woff2,ttf));
+            }
+        }
+        if(version==null||faces.isEmpty())throw new IOException("No compatible font files available");
+        return new Plan(id,family,version,faces);
+    }
+
+    synchronized long size(String id) {
+        if(!FontsourceClient.safeId(id))return 0;
+        long bytes=0;
+        File[] files=new File(root,id).listFiles();
+        if(files!=null)for(File file:files)if(file.isFile())bytes+=file.length();
+        return bytes;
+    }
+
+    synchronized Font install(String id, FontsourceClient.Transport transport) throws Exception {
+        if(!FontsourceClient.safeId(id))throw new IOException("Invalid font ID");
+        Font existing=load(id);if(existing!=null)return existing;
+        return install(prepare(id,transport),transport);
+    }
+
+    synchronized Font install(Plan plan, FontsourceClient.Transport transport) throws Exception {
+        String id=plan.id, family=plan.family, version=plan.version;
+        Font existing=load(id);
+        if(existing!=null) return existing;
+        if(DisplayFonts.index(id)!=0) throw new IOException("Font already built in");
         if(!root.isDirectory()&&!root.mkdirs()) throw new IOException("Cannot create font storage");
         File staging=File.createTempFile(".install-", "",root);
         if(!staging.delete()||!staging.mkdir()) throw new IOException("Cannot prepare font download");
         try {
-            JSONArray faces=new JSONArray(); String version=null; long bytes=0;
-            for(int weight:weights){
-                JSONObject normal=variants.getJSONObject(String.valueOf(weight)).getJSONObject("normal");
-                Iterator<String> subsets=normal.keys();
-                while(subsets.hasNext()){
-                    String subset=subsets.next();
-                    if(!FontsourceClient.safeId(subset)) throw new IOException("Invalid font subset");
-                    String range=ranges.optString(subset,"");
-                    if(!rangeValid(range)) throw new IOException("Missing or invalid Unicode range");
-                    JSONObject urls=normal.getJSONObject(subset).getJSONObject("url");
-                    JSONObject face=new JSONObject();
-                    face.put("weight",weight); face.put("range",range);
-                    for(String kind:new String[]{"woff2","woff"}){
-                        String url=urls.getString(kind);
-                        String v=exactVersion(url,id,subset,weight,kind);
-                        if(version==null) version=v;
-                        if(!version.equals(v)) throw new IOException("Mixed font package versions");
-                        byte[] content=transport.get(url,null,FontsourceClient.MAX_FONT).body;
-                        validateFont(content,kind);
-                        bytes+=content.length;
-                        if(bytes>MAX_FAMILY_BYTES||faces.length()>=1000)
-                            throw new IOException("Font exceeds local download limit");
-                        String name=faces.length()+"."+kind;
-                        write(new File(staging,name),content);
-                        face.put(kind,name);
-                    }
-                    faces.put(face);
+            JSONArray faces=new JSONArray();long bytes=0;
+            for(Face spec:plan.faces){
+                JSONObject face=new JSONObject();
+                face.put("weight",spec.weight);face.put("range",spec.range);
+                for(String kind:new String[]{"woff2","woff"}){
+                    String url="woff2".equals(kind)?spec.woff2:spec.woff;
+                    byte[] content=transport.get(url,null,FontsourceClient.MAX_FONT).body;
+                    validateFont(content,kind);
+                    bytes+=content.length;
+                    if(bytes>MAX_FAMILY_BYTES)throw new IOException("Font exceeds local download limit");
+                    String name=faces.length()+"."+kind;
+                    write(new File(staging,name),content);
+                    face.put(kind,name);
                 }
+                faces.put(face);
             }
-            if(version==null||faces.length()==0) throw new IOException("No font files available");
             byte[] license=transport.get("https://cdn.jsdelivr.net/npm/@fontsource/"+id+"@"+version+"/LICENSE",
                     null,256*1024).body;
             if(license.length<100) throw new IOException("Missing font license");
