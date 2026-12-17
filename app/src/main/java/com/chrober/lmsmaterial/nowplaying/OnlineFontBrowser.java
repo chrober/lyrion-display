@@ -105,7 +105,7 @@ final class OnlineFontBrowser {
         category.setAdapter(categories);
         content.addView(category,new LinearLayout.LayoutParams(-1,-2));
         showPreviews=new android.widget.CheckBox(activity);
-        showPreviews.setText("Show previews");showPreviews.setChecked(true);
+        showPreviews.setText("Show previews");showPreviews.setChecked(false);
         content.addView(showPreviews,new LinearLayout.LayoutParams(-1,-2));
         installedControls=new LinearLayout(activity);
         selectAll=new android.widget.Button(activity);selectAll.setText("Select all");
