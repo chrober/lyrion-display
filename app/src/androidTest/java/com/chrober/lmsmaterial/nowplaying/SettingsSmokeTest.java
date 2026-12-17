@@ -626,7 +626,6 @@ public final class SettingsSmokeTest {
             prefs.edit().clear().commit();
             FontsourceConsent consent=new FontsourceConsent(context);
             consent.setEnabled(true);
-            consent.setPreviewsEnabled(false);
             org.json.JSONArray fonts=new org.json.JSONArray();
             for(int i=0;i<80;i++){
                 String id=String.format(java.util.Locale.ROOT,"navigation-font-%02d",i);
@@ -658,7 +657,7 @@ public final class SettingsSmokeTest {
             try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
                 OnlineFontBrowser[] browser=new OnlineFontBrowser[1];
                 scenario.onActivity(activity->{
-                    browser[0]=new OnlineFontBrowser(activity,store,new OnlineFontBrowser.Listener(){
+                    browser[0]=new OnlineFontBrowser(activity,store,new OnlineFontBrowser.SessionOptions(),new OnlineFontBrowser.Listener(){
                         @Override public void removed(java.util.List<String> keys){}
                         @Override public void closed(){}
                     });
@@ -742,6 +741,38 @@ public final class SettingsSmokeTest {
             new java.io.File(dir,"downloaded-fonts").delete();
             dir.delete();
         }
+    }
+
+    @Test public void fontBrowserPreferencesSurviveRecreationButNotNewActivitySession() throws Exception {
+        java.lang.reflect.Field field=MainActivity.class.getDeclaredField("fontBrowserSession");
+        field.setAccessible(true);
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            scenario.onActivity(activity->{
+                OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
+                assertFalse(options.showPreviews);
+                assertEquals("all",options.category);
+                options.showPreviews=true;
+                options.setCategory("serif");
+            });
+            scenario.recreate();
+            scenario.onActivity(activity->{
+                OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
+                assertTrue(options.showPreviews);
+                assertEquals("serif",options.category);
+            });
+        }
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            scenario.onActivity(activity->{
+                OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
+                assertFalse(options.showPreviews);
+                assertEquals("all",options.category);
+            });
+        }
+    }
+
+    private static OnlineFontBrowser.SessionOptions fontSession(java.lang.reflect.Field field,MainActivity activity){
+        try{return (OnlineFontBrowser.SessionOptions)field.get(activity);}
+        catch(IllegalAccessException e){throw new AssertionError(e);}
     }
 
     private static <T> T fontBrowserField(OnlineFontBrowser browser,String name,Class<T> type)
