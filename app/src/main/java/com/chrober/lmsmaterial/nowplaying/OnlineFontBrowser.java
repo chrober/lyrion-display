@@ -45,6 +45,7 @@ final class OnlineFontBrowser {
     private LinearLayout installedControls;
     private boolean installedMode, previewBusy;
     private volatile boolean closed;
+    private boolean scrolling;
     interface Listener {
         void selected(String key);
         void removed(String key);
@@ -141,7 +142,8 @@ final class OnlineFontBrowser {
         removeSelected.setOnClickListener(v -> removeMarked());
         list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener(){
             @Override public void onScrollStateChanged(android.widget.AbsListView v,int state){
-                if(state==SCROLL_STATE_IDLE)schedulePreviews();
+                scrolling=state!=SCROLL_STATE_IDLE;
+                if(!scrolling)schedulePreviews();
                 else previewHandler.removeCallbacks(previewTask);
             }
             @Override public void onScroll(android.widget.AbsListView v,int first,int count,int total){
@@ -179,7 +181,7 @@ final class OnlineFontBrowser {
     private void setBusy(boolean value) {
         busy=value;
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!value&&!installedMode);
-        browseTab.setEnabled(!value&&!installedMode?false:!value);
+        browseTab.setEnabled(!value&&installedMode);
         installedTab.setEnabled(!value&&!installedMode);
         updateChecks();
         if(!value)schedulePreviews();
@@ -190,6 +192,7 @@ final class OnlineFontBrowser {
         if(busy)return;
         setBusy(true);
         status.setText("Checking font catalogue…");
+        if(force){previewFailed.clear();incompatible.clear();previewFaces.clear();}
         WORKER.execute(() -> {
             FontCatalogueCache.Snapshot old=cache.load();
             List<DownloadedFontStore.Font> saved=store.installed();
@@ -339,11 +342,11 @@ final class OnlineFontBrowser {
 
     private void schedulePreviews() {
         previewHandler.removeCallbacks(previewTask);
-        if(!closed&&!installedMode&&!busy&&!previewBusy&&showPreviews!=null&&showPreviews.isChecked())
+        if(!closed&&!installedMode&&!busy&&!scrolling&&!previewBusy&&showPreviews!=null&&showPreviews.isChecked())
             previewHandler.postDelayed(previewTask,350);
     }
     private void loadVisiblePreview() {
-        if(!active()||installedMode||busy||previewBusy||!showPreviews.isChecked())return;
+        if(!active()||installedMode||busy||scrolling||previewBusy||!showPreviews.isChecked())return;
         int first=Math.max(0,list.getFirstVisiblePosition()),last=Math.min(visible.size()-1,list.getLastVisiblePosition());
         Entry candidate=null;
         for(int i=first;i<=last;i++){
@@ -387,9 +390,7 @@ final class OnlineFontBrowser {
     }
 
     private void preflight(Entry entry) {
-        if(incompatible.contains(entry.id)){
-            status.setText("This font does not currently have a supported static package.");return;
-        }
+        // A prior preview failure may be transient; always allow a fresh preflight.
         setBusy(true);status.setText("Checking "+entry.name+"…");
         WORKER.execute(() -> {
             try{
@@ -397,6 +398,9 @@ final class OnlineFontBrowser {
                 post(() -> {setBusy(false);status.setText("Font ready to download");download(entry,plan);});
             }catch(Exception e){
                 post(() -> {setBusy(false);
+                    if(e.getMessage()!=null&&e.getMessage().contains("No compatible static")){
+                        incompatible.add(entry.id);adapter.notifyDataSetChanged();
+                    }
                     status.setText("Cannot prepare font: "+(e.getMessage()==null?"Try again.":e.getMessage()));});
             }
         });

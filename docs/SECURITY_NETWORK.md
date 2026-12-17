@@ -70,3 +70,5 @@ still be performed before publishing any future release.
 ## Optional online font browser
 
 Only an explicit visit to the font browser or a font download uses the Fontsource API (`https://api.fontsource.org`) and its jsDelivr distribution (`https://cdn.jsdelivr.net`). Native HTTPS requests use no credentials or track metadata, do not follow redirects, and enforce response size limits. Catalogue snapshots are atomically persisted with their ETag; refreshes are on demand. The application stores exact-version font files and their licence in private storage after validation. Material Skin receives only local, allowlisted same-origin asset responses; file-access and navigation restrictions are unchanged. No font service is contacted on startup or during playback.
+
+Font list previews are optional, loaded sequentially for visible rows after scrolling settles. Only an exact-version static Latin TTF is requested, using the same allowed Fontsource distribution host; no artwork, track metadata, or credentials are sent. The separate preview cache is limited to 48 files and 8 MiB, and preview files never become installed fonts. Removing downloaded fonts is local-only.

@@ -5,7 +5,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.Arrays;
-import java.util.Comparator;
 
 /** One static Latin TTF for native list previews; never an installed display font. */
 final class FontPreviewCache {
@@ -49,7 +48,7 @@ final class FontPreviewCache {
     private void prune(File keep) {
         File[] files=root.listFiles();
         if(files==null)return;
-        Arrays.sort(files,Comparator.comparingLong(File::lastModified));
+        Arrays.sort(files,(a,b)->Long.compare(a.lastModified(),b.lastModified()));
         long bytes=0;int count=0;
         for(File f:files)if(f.isFile()){bytes+=f.length();count++;}
         for(File f:files){
