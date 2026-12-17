@@ -553,4 +553,59 @@ public final class SettingsSmokeTest {
             });
         }
     }
+
+    @Test public void downloadedFontGroupIsSeparatedAndSelectionUsesStableKey() throws Exception {
+        Context context=ApplicationProvider.getApplicationContext();
+        java.io.File root=new java.io.File(context.getFilesDir(),"downloaded-fonts");
+        String[] ids={"test-font-z","test-font-a"};
+        String[] families={"ZZ Test Font","AA Test Font"};
+        DownloadedFontStore store=new DownloadedFontStore(context.getFilesDir());
+        try {
+            for(int i=0;i<ids.length;i++){
+                java.io.File dir=new java.io.File(root,ids[i]);
+                assertTrue(dir.mkdirs()||dir.isDirectory());
+                for(String name:new String[]{"0.woff","0.woff2","LICENSE"})
+                    try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(dir,name))){
+                        out.write(new byte[]{1,2,3});
+                    }
+                org.json.JSONObject face=new org.json.JSONObject().put("weight",400)
+                        .put("range","U+0000-00FF").put("woff","0.woff").put("woff2","0.woff2");
+                org.json.JSONObject font=new org.json.JSONObject().put("id",ids[i])
+                        .put("family",families[i]).put("version","5.0.0")
+                        .put("faces",new org.json.JSONArray().put(face));
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(dir,"font.json"))){
+                    out.write(font.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+            try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+                scenario.onActivity(activity->{
+                    android.widget.Spinner font=activity.findViewById(android.R.id.content)
+                            .findViewWithTag("settings:display_font");
+                    int builtIn=DisplayFonts.KEYS.length;
+                    assertEquals(builtIn+3,font.getCount());
+                    assertEquals("Default (Material Skin)",font.getItemAtPosition(0));
+                    assertEquals("Downloaded fonts",font.getItemAtPosition(builtIn));
+                    android.widget.ListAdapter adapter=(android.widget.ListAdapter)font.getAdapter();
+                    assertFalse(adapter.isEnabled(builtIn));
+                    assertTrue(adapter.isEnabled(builtIn+1));
+                    assertEquals("AA Test Font",font.getItemAtPosition(builtIn+1));
+                    assertEquals("ZZ Test Font",font.getItemAtPosition(builtIn+2));
+                    font.setSelection(builtIn+2);
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                scenario.recreate();
+                scenario.onActivity(activity->{
+                    android.widget.Spinner font=activity.findViewById(android.R.id.content)
+                            .findViewWithTag("settings:display_font");
+                    assertEquals("ZZ Test Font",font.getSelectedItem());
+                    assertEquals("online:test-font-z",activity.getSharedPreferences(
+                            "material_now_playing",Context.MODE_PRIVATE).getString("display_font",""));
+                });
+            }
+        }finally{
+            for(String id:ids)store.remove(id);
+            context.getSharedPreferences("material_now_playing",Context.MODE_PRIVATE)
+                    .edit().remove("display_font").commit();
+        }
+    }
 }
