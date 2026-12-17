@@ -53,6 +53,8 @@ final class OnlineFontBrowser {
     private int navigationKey=KeyEvent.KEYCODE_UNKNOWN;
     private android.widget.Button jumpTo;
     private LinearLayout browseControls;
+    private String returnFontId;
+    private int returnFontTop;
     interface Listener {
         void removed(List<String> keys);
         void closed();
@@ -144,7 +146,12 @@ final class OnlineFontBrowser {
         status=new TextView(activity);
         status.setText("Loading font catalogue…");
         content.addView(status,new LinearLayout.LayoutParams(-1,-2));
-        list=new ListView(activity);
+        list=new ListView(activity){
+            @Override protected void onFocusChanged(boolean focused,int direction,android.graphics.Rect previous){
+                super.onFocusChanged(focused,direction,previous);
+                if(focused)restoreListSelection();
+            }
+        };
         adapter=newBrowseAdapter();
         list.setAdapter(adapter);
         int height=Math.max(dp(120),Math.min(dp(360),activity.getResources().getDisplayMetrics().heightPixels/2));
@@ -456,6 +463,7 @@ final class OnlineFontBrowser {
     private void switchTab(boolean installedOnly) {
         if(busy||installedMode==installedOnly||(!installedOnly&&!online()))return;
         installedMode=installedOnly;
+        returnFontId=null;
         marked.clear();previewHandler.removeCallbacks(previewTask);
         navigationKey=KeyEvent.KEYCODE_UNKNOWN;
         browseControls.setVisibility(installedMode?View.GONE:View.VISIBLE);
@@ -526,6 +534,7 @@ final class OnlineFontBrowser {
                     d.dismiss();
                     int target=FontListNavigation.firstForInitial(visibleNames(),choices[which]);
                     if(target>=0){
+                        returnFontId=null; // An explicit alphabet jump supersedes the saved row.
                         list.requestFocus();
                         moveTo(target);
                     }
@@ -540,7 +549,53 @@ final class OnlineFontBrowser {
         schedulePreviews();
     }
 
+    // Save the selected family and its pixel offset before leaving the list.
+    // Native ListView focus traversal may otherwise choose a different row on return.
+    private void rememberListSelection(){
+        int position=list.getSelectedItemPosition();
+        View row=list.getSelectedView();
+        if(position<0||row==null){
+            position=list.getFirstVisiblePosition();
+            row=list.getChildAt(0);
+        }
+        returnFontId=position>=0&&position<visible.size()?visible.get(position).id:null;
+        returnFontTop=row==null?0:row.getTop()-list.getPaddingTop();
+    }
+
+    private void restoreListSelection(){
+        String id=returnFontId;
+        returnFontId=null;
+        if(id==null)return;
+        // A category/search change can move or remove the saved family.
+        for(int i=0;i<visible.size();i++){
+            if(id.equals(visible.get(i).id)){
+                list.setSelectionFromTop(i,returnFontTop);
+                return;
+            }
+        }
+    }
+
+    private boolean focusListControl(boolean left){
+        View preferred=installedMode?(left?selectAll:removeSelected):(left?jumpTo:category);
+        View alternate=installedMode?(left?removeSelected:selectAll):(left?category:jumpTo);
+        rememberListSelection();
+        for(View target:new View[]{preferred,alternate,search}){
+            if(target.isShown()&&target.isEnabled()&&target.isFocusable()&&target.requestFocus())
+                return true;
+        }
+        returnFontId=null;
+        return false;
+    }
+
     private boolean handleListKey(int key,KeyEvent event){
+        boolean horizontal=key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT;
+        if(horizontal){
+            if(event.getAction()==KeyEvent.ACTION_DOWN){
+                if(event.getRepeatCount()!=0)return true;
+                return focusListControl(key==KeyEvent.KEYCODE_DPAD_LEFT);
+            }
+            return event.getAction()==KeyEvent.ACTION_UP;
+        }
         boolean vertical=key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN;
         boolean page=key==KeyEvent.KEYCODE_MEDIA_REWIND||key==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
                 ||key==KeyEvent.KEYCODE_PAGE_UP||key==KeyEvent.KEYCODE_PAGE_DOWN;
