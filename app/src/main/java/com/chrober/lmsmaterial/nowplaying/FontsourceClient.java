@@ -129,7 +129,9 @@ final class FontsourceClient {
             // Disconnect may block inside the HTTP implementation. Never
             // block Android's UI thread when the user withdraws permission.
             if(!connections.isEmpty())new Thread(() -> {
-                for(HttpsURLConnection connection:connections)connection.disconnect();
+                for(HttpsURLConnection connection:connections){
+                    try{connection.disconnect();}catch(RuntimeException ignored){}
+                }
             },"font-access-cancel").start();
         }
     }

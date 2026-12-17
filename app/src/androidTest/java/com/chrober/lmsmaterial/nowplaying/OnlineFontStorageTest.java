@@ -125,4 +125,35 @@ public final class OnlineFontStorageTest {
             assertTrue(new DownloadedFontStore(dir).installed().isEmpty());
         }finally{clean(dir);}
     }
+
+    @Test public void consentDefaultsOffPersistsAndInvalidatesPreviousSessions() throws Exception {
+        android.content.Context context=ApplicationProvider.getApplicationContext();
+        android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
+        prefs.edit().clear().commit();
+        try{
+            FontsourceConsent consent=new FontsourceConsent(context);
+            assertFalse(consent.enabled());assertTrue(consent.needsNotice());
+            FontsourceClient.Session denied=consent.session();
+            assertPermissionDenied(denied);
+            consent.markSeen();
+            assertFalse(new FontsourceConsent(context).needsNotice());
+            assertFalse(new FontsourceConsent(context).enabled());
+            consent.setEnabled(true);
+            assertTrue(new FontsourceConsent(context).enabled());
+            FontsourceClient.Session first=consent.session();
+            try{first.get("http://invalid.test/",null,1024);fail();}
+            catch(IOException expected){assertEquals("Unexpected font provider URL",expected.getMessage());}
+            assertPermissionDenied(denied);
+            consent.setEnabled(false);
+            assertFalse(new FontsourceConsent(context).enabled());
+            assertPermissionDenied(first);
+            consent.setEnabled(true);
+            assertPermissionDenied(first);
+        }finally{prefs.edit().clear().commit();}
+    }
+
+    private static void assertPermissionDenied(FontsourceClient.Session session) throws Exception {
+        try{session.get("http://invalid.test/",null,1024);fail();}
+        catch(IOException expected){assertEquals("Online font access is disabled",expected.getMessage());}
+    }
 }

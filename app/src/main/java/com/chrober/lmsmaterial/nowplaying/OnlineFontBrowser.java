@@ -208,9 +208,15 @@ final class OnlineFontBrowser {
         changingPermission=false;
     }
 
+    private String localPrivacyNotice() {
+        try(java.io.InputStream input=activity.getAssets().open("privacy_notice.txt")){
+            return new String(FontsourceClient.read(input,64*1024),java.nio.charset.StandardCharsets.UTF_8);
+        }catch(java.io.IOException unavailable){return FontsourceConsent.NOTICE;}
+    }
+
     private void showPrivacyInformation() {
         new AlertDialog.Builder(activity).setTitle("Privacy information")
-                .setMessage(FontsourceConsent.NOTICE+"\\n\\nFull privacy notice: "+FontsourceConsent.POLICY_URL)
+                .setMessage(localPrivacyNotice()+"\\n\\nFull privacy notice: "+FontsourceConsent.POLICY_URL)
                 .setPositiveButton("Close",null)
                 .setNeutralButton("Open full notice",(d,w)->{
                     // Explicit user action opens a separate browser; the app
