@@ -47,28 +47,92 @@ final class FontsourceClient {
         } catch (Exception e) { return false; }
     }
 
-    static final Transport HTTPS = (value, etag, limit) -> {
-        if (!allowedUrl(value)) throw new IOException("Unexpected font provider URL");
-        HttpsURLConnection connection = (HttpsURLConnection) new URL(value).openConnection();
-        try {
-            connection.setInstanceFollowRedirects(false);
-            connection.setConnectTimeout(12000);
-            connection.setReadTimeout(20000);
-            connection.setUseCaches(false);
-            connection.setRequestProperty("Accept-Encoding", "gzip");
-            if (etag != null && !etag.isEmpty())
-                connection.setRequestProperty("If-None-Match", etag);
-            int status = connection.getResponseCode();
-            String tag = connection.getHeaderField("ETag");
-            if (status == 304) return new Response(status, tag, new byte[0]);
-            if (status != 200) throw new IOException("Font provider returned HTTP " + status);
-            try (InputStream raw = connection.getInputStream();
-                 InputStream input = "gzip".equalsIgnoreCase(connection.getContentEncoding())
-                         ? new GZIPInputStream(raw) : raw) {
-                return new Response(status, tag, read(input, limit));
+    interface Permission { boolean allowed(); }
+    interface ConnectionFactory { HttpsURLConnection open(URL url) throws IOException; }
+
+    /** All real provider requests must pass a live, revocable session gate.
+     * A cancelled session can never be reused, even after a new opt-in. */
+    static final class Session implements Transport {
+        private final Permission permission;
+        private final ConnectionFactory factory;
+        private final java.util.Set<HttpsURLConnection> active = new java.util.HashSet<>();
+        private boolean cancelled;
+
+        Session(Permission permission) {
+            this(permission,url -> (HttpsURLConnection) url.openConnection());
+        }
+        Session(Permission permission, ConnectionFactory factory) {
+            this.permission=permission;this.factory=factory;
+        }
+
+        private synchronized void requirePermission() throws IOException {
+            if(cancelled||!permission.allowed())throw new IOException("Online font access is disabled");
+        }
+
+        @Override public Response get(String value,String etag,int limit) throws IOException {
+            requirePermission();
+            if(!allowedUrl(value))throw new IOException("Unexpected font provider URL");
+            // HttpURLConnection can use a process-wide CookieHandler. Do not
+            // mutate it (other networking may rely on it), and fail closed
+            // if one is configured rather than allow provider cookies.
+            if(java.net.CookieHandler.getDefault()!=null)
+                throw new IOException("Cannot guarantee cookie-free font access");
+            HttpsURLConnection connection;
+            synchronized(this) {
+                requirePermission();
+                connection=factory.open(new URL(value));
+                active.add(connection);
             }
-        } finally { connection.disconnect(); }
-    };
+            try {
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(12000);
+                connection.setReadTimeout(20000);
+                connection.setUseCaches(false);
+                connection.setRequestProperty("Accept-Encoding","gzip");
+                connection.setRequestProperty("User-Agent","Lyrion Display");
+                connection.setRequestProperty("Cookie","");
+                connection.setRequestProperty("Cookie2","");
+                if(etag!=null&&!etag.isEmpty())connection.setRequestProperty("If-None-Match",etag);
+                requirePermission();
+                int status=connection.getResponseCode();
+                requirePermission();
+                String tag=connection.getHeaderField("ETag");
+                if(status==304)return new Response(status,tag,new byte[0]);
+                if(status!=200)throw new IOException("Font provider returned HTTP "+status);
+                try(InputStream raw=connection.getInputStream();
+                    InputStream input="gzip".equalsIgnoreCase(connection.getContentEncoding())
+                            ?new GZIPInputStream(raw):raw) {
+                    ByteArrayOutputStream buffer=new ByteArrayOutputStream();
+                    byte[] chunk=new byte[8192];int n;
+                    while(true){
+                        requirePermission();
+                        n=input.read(chunk);
+                        if(n==-1)break;
+                        if(buffer.size()>limit-n)throw new IOException("Font response too large");
+                        buffer.write(chunk,0,n);
+                    }
+                    requirePermission();
+                    return new Response(status,tag,buffer.toByteArray());
+                }
+            }finally{
+                synchronized(this){active.remove(connection);}
+                connection.disconnect();
+            }
+        }
+
+        void cancel(){
+            final java.util.List<HttpsURLConnection> connections;
+            synchronized(this){
+                cancelled=true;
+                connections=new java.util.ArrayList<>(active);
+            }
+            // Disconnect may block inside the HTTP implementation. Never
+            // block Android's UI thread when the user withdraws permission.
+            if(!connections.isEmpty())new Thread(() -> {
+                for(HttpsURLConnection connection:connections)connection.disconnect();
+            },"font-access-cancel").start();
+        }
+    }
 
     static byte[] read(InputStream input, int limit) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
