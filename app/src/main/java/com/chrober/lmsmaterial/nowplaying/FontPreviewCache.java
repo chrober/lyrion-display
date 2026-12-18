@@ -10,19 +10,39 @@ import java.util.Arrays;
 final class FontPreviewCache {
     static final long MAX_BYTES = 8L * 1024 * 1024;
     static final int MAX_FILES = 48;
+    static final long FRESH_MS = 24L * 60 * 60 * 1000;
     static final int MAX_PREVIEW_BYTES = 512 * 1024;
     private final File root;
     FontPreviewCache(File cacheDir) { root=new File(cacheDir,"font-previews"); }
+
+    // A cached preview is an optional approximation; installing a font still
+    // performs a fresh package preflight. Bound staleness even for frequent use.
+    synchronized Typeface getFresh(String id, long now) {
+        if(!FontsourceClient.safeId(id))return null;
+        File[] files=root.listFiles();
+        if(files==null)return null;
+        File newest=null;
+        for(File file:files) {
+            long age=now-file.lastModified();
+            if(file.isFile() && file.getName().startsWith(id.length()+"-"+id+"--") &&
+                    file.getName().endsWith(".ttf") && age>=0 && age<FRESH_MS &&
+                    (newest==null || file.lastModified()>newest.lastModified()))newest=file;
+        }
+        if(newest==null)return null;
+        try{return Typeface.createFromFile(newest);}
+        catch(RuntimeException invalid){newest.delete();return null;}
+    }
 
     synchronized Typeface get(DownloadedFontStore.Plan plan, FontsourceClient.Transport transport)
             throws Exception {
         DownloadedFontStore.Face face=plan.preview();
         if(face==null||face.ttf.isEmpty())throw new IOException("No Latin preview available");
         if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Cannot create preview cache");
-        File file=new File(root,plan.id+"-"+plan.version+"-"+face.weight+".ttf");
+        File file=new File(root,plan.id.length()+"-"+plan.id+"--"+plan.version+"-"+face.weight+".ttf");
         if(file.isFile()) {
             try {
                 Typeface cached=Typeface.createFromFile(file);
+                // The online preflight confirmed that this version remains current.
                 file.setLastModified(System.currentTimeMillis());
                 prune(file);
                 return cached;
