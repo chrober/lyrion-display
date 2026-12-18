@@ -172,6 +172,19 @@ final class OnlineFontBrowser {
                 .setView(content).setNegativeButton("Close",null)
                 .setNeutralButton("Refresh",null).create();
         dialog.show();
+        // AlertDialog may clip a fixed-height custom view on short TV screens.
+        // Make the ListView's measured viewport match the actually visible area,
+        // so its native D-pad scrolling never selects rows below that viewport.
+        list.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            if(closed || !dialog.isShowing() || list.getHeight()<=0)return;
+            android.graphics.Rect visibleRect=new android.graphics.Rect();
+            if(!list.getGlobalVisibleRect(visibleRect))return;
+            int clipped=list.getHeight()-visibleRect.height();
+            if(clipped<=1)return;
+            android.view.ViewGroup.LayoutParams params=list.getLayoutParams();
+            int target=Math.max(dp(48),list.getHeight()-clipped);
+            if(target<params.height){params.height=target;list.setLayoutParams(params);}
+        });
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> refresh(true));
         jumpTo.setOnClickListener(v -> chooseInitial());
         // Dialog key listener runs before the focused native ListView, but
