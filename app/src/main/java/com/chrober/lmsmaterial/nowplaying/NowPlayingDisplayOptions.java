@@ -18,7 +18,28 @@ final class NowPlayingDisplayOptions {
             boolean showTechnicalInfo, boolean showPlaylistPosition, boolean showClock,
             boolean showPlayerName, boolean showTrackNumber, boolean showBackgroundImage,
             boolean showArtistContext) {
+        return script(colorUsage, showProgress, showTechnicalInfo, showPlaylistPosition,
+                showClock, showPlayerName, showTrackNumber, showBackgroundImage,
+                showArtistContext, DisplayFonts.DEFAULT);
+    }
+
+    static String script(int colorUsage, boolean showProgress,
+            boolean showTechnicalInfo, boolean showPlaylistPosition, boolean showClock,
+            boolean showPlayerName, boolean showTrackNumber, boolean showBackgroundImage,
+            boolean showArtistContext, String displayFont) {
+        return scriptWithFontCss(colorUsage, showProgress, showTechnicalInfo, showPlaylistPosition,
+                showClock, showPlayerName, showTrackNumber, showBackgroundImage, showArtistContext,
+                displayFont, "");
+    }
+
+    // Only the app's validated local font store generates onlineFontCss.
+    static String scriptWithFontCss(int colorUsage, boolean showProgress,
+            boolean showTechnicalInfo, boolean showPlaylistPosition, boolean showClock,
+            boolean showPlayerName, boolean showTrackNumber, boolean showBackgroundImage,
+            boolean showArtistContext, String displayFont, String onlineFontCss) {
         StringBuilder css = new StringBuilder();
+        DisplayFonts.appendCss(css, displayFont);
+        css.append(onlineFontCss);
         if (!showProgress) {
             // Hide progress independently of the technical/queue row.
             // Reclaim its reserved space only on the expanded Now Playing page.
