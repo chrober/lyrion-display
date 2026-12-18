@@ -32,6 +32,16 @@ with sync_playwright() as playwright:
         assert state[1]["effect"] and state[2]["effect"], (mode, state)
         assert state[1]["transform"] != "none", (mode, state)
         assert page.evaluate("!document.querySelector('[data-lyrion-cover-overlay],[data-lyrion-cover-wait]')"), mode
+        # Check rendered opacity, not merely the presence of animation markers.
+        # The frozen clone previously had inline opacity !important, which
+        # overrode both transitions and keyframes while markers still passed.
+        old = page.locator('[data-lyrion-visual-overlay=text] .np-title')
+        assert old.evaluate("e => e.style.getPropertyPriority('opacity')") == "", mode
+        if mode not in ("sync", "wipe"):
+            first = float(old.evaluate("e => getComputedStyle(e).opacity"))
+            page.wait_for_timeout(120)
+            second = float(old.evaluate("e => getComputedStyle(e).opacity"))
+            assert second < first - 0.02, (mode, first, second)
         # Interrupt an active movement with a second track and album update.
         page.evaluate("""() => {
             let p=document.querySelector('#np-track-info').children;
