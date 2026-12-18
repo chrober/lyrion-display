@@ -1,6 +1,5 @@
 package com.chrober.lmsmaterial.nowplaying;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -71,7 +70,7 @@ final class OnlineFontBrowser {
         void closed();
     }
 
-    private final Activity activity;
+    private final MainActivity activity;
     private final FontCatalogueCache cache;
     private final DownloadedFontStore store;
     private final Listener listener;
@@ -94,7 +93,7 @@ final class OnlineFontBrowser {
         }
     }
 
-    OnlineFontBrowser(Activity activity, DownloadedFontStore store, SessionOptions options, Listener listener) {
+    OnlineFontBrowser(MainActivity activity, DownloadedFontStore store, SessionOptions options, Listener listener) {
         this.activity=activity;
         this.options=options;
         this.cache=new FontCatalogueCache(activity.getFilesDir());
@@ -108,55 +107,57 @@ final class OnlineFontBrowser {
     void show() {
         LinearLayout content=new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20),dp(8),dp(20),0);
+        content.setPadding(dp(28),dp(8),dp(28),dp(12));
+        content.setBackgroundColor(activity.settingsBackgroundColor());
         LinearLayout privacyControls=new LinearLayout(activity);
         allowOnline=new android.widget.CheckBox(activity);
         allowOnline.setText("Allow online font access");
+        activity.styleSettingsCheckbox(allowOnline);
         allowOnline.setChecked(consent.enabled());
         privacyControls.addView(allowOnline,new LinearLayout.LayoutParams(0,-2,1));
-        android.widget.Button privacy=new android.widget.Button(activity);
-        privacy.setText("Privacy information");
+        android.widget.Button privacy=activity.button("Privacy information");
         privacy.setOnClickListener(v -> showPrivacyInformation());
         privacyControls.addView(privacy,new LinearLayout.LayoutParams(-2,-2));
         content.addView(privacyControls,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout tabs=new LinearLayout(activity);
-        browseTab=new android.widget.Button(activity);browseTab.setText("Browse");
-        installedTab=new android.widget.Button(activity);installedTab.setText("Installed (0)");
+        browseTab=activity.button("Browse");
+        installedTab=activity.button("Installed (0)");
         tabs.addView(browseTab,new LinearLayout.LayoutParams(0,-2,1));
         tabs.addView(installedTab,new LinearLayout.LayoutParams(0,-2,1));
         content.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
         search=new EditText(activity);
         search.setSingleLine(true);search.setHint("Search fonts…");
         search.setContentDescription("Search fonts");
-        content.addView(search,new LinearLayout.LayoutParams(-1,-2));
+        search.setTextColor(activity.settingsTextColor());
+        search.setHintTextColor(activity.settingsSecondaryColor());
+        search.setTextSize(18);
+        content.addView(activity.framedControl(search),new LinearLayout.LayoutParams(-1,-2));
         browseControls=new LinearLayout(activity);
         browseControls.setGravity(android.view.Gravity.CENTER_VERTICAL);
         category=new Spinner(activity);
         category.setContentDescription("Font category");
-        ArrayAdapter<String> categories=new ArrayAdapter<>(activity,
-                android.R.layout.simple_spinner_item,FontListNavigation.CATEGORY_LABELS);
+        ArrayAdapter<String> categories=activity.themedSpinnerAdapter(java.util.Arrays.asList(FontListNavigation.CATEGORY_LABELS));
         categories.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         category.setAdapter(categories);
         category.setSelection(FontListNavigation.categoryIndex(options.category));
-        browseControls.addView(category,new LinearLayout.LayoutParams(0,-2,1));
-        jumpTo=new android.widget.Button(activity);
-        jumpTo.setText("Jump to…");jumpTo.setAllCaps(false);
+        browseControls.addView(activity.framedControl(category),new LinearLayout.LayoutParams(0,-2,1));
+        jumpTo=activity.button("Jump to…");
         jumpTo.setContentDescription("Jump to font initial");
         jumpTo.setEnabled(false);
         browseControls.addView(jumpTo,new LinearLayout.LayoutParams(-2,-2));
         content.addView(browseControls,new LinearLayout.LayoutParams(-1,-2));
         showPreviews=new android.widget.CheckBox(activity);
-        showPreviews.setText("Show previews");showPreviews.setChecked(options.showPreviews);
+        showPreviews.setText("Show previews");activity.styleSettingsCheckbox(showPreviews);
+        showPreviews.setChecked(options.showPreviews);
         content.addView(showPreviews,new LinearLayout.LayoutParams(-1,-2));
         installedControls=new LinearLayout(activity);
-        selectAll=new android.widget.Button(activity);selectAll.setText("Select all");
-        removeSelected=new android.widget.Button(activity);removeSelected.setText("Remove selected");
+        selectAll=activity.button("Select all");
+        removeSelected=activity.button("Remove selected");
         installedControls.addView(selectAll,new LinearLayout.LayoutParams(0,-2,1));
         installedControls.addView(removeSelected,new LinearLayout.LayoutParams(0,-2,1));
         installedControls.setVisibility(View.GONE);
         content.addView(installedControls,new LinearLayout.LayoutParams(-1,-2));
-        status=new TextView(activity);
-        status.setText("Loading font catalogue…");
+        status=activity.label("Loading font catalogue…",14,activity.settingsSecondaryColor(),false);
         content.addView(status,new LinearLayout.LayoutParams(-1,-2));
         list=new ListView(activity){
             @Override protected void onFocusChanged(boolean focused,int direction,android.graphics.Rect previous){
@@ -168,10 +169,23 @@ final class OnlineFontBrowser {
         list.setAdapter(adapter);
         int height=Math.max(dp(120),Math.min(dp(360),activity.getResources().getDisplayMetrics().heightPixels/2));
         content.addView(list,new LinearLayout.LayoutParams(-1,height));
-        dialog=new AlertDialog.Builder(activity).setTitle("Manage online fonts")
+        TextView heading=activity.label("Manage online fonts",28,activity.settingsTextColor(),true);
+        heading.setPadding(dp(28),dp(22),dp(28),dp(8));
+        heading.setBackgroundColor(activity.settingsBackgroundColor());
+        dialog=new AlertDialog.Builder(activity).setCustomTitle(heading)
                 .setView(content).setNegativeButton("Close",null)
                 .setNeutralButton("Refresh",null).create();
         dialog.show();
+        if(dialog.getWindow()!=null)dialog.getWindow().setBackgroundDrawable(
+                new android.graphics.drawable.ColorDrawable(activity.settingsBackgroundColor()));
+        for(int which:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
+            android.widget.Button control=dialog.getButton(which);
+            android.widget.Button styled=activity.button(control.getText().toString());
+            control.setAllCaps(false);
+            control.setTextSize(16);
+            control.setTextColor(styled.getTextColors());
+            control.setBackground(styled.getBackground());
+        }
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> refresh(true));
         jumpTo.setOnClickListener(v -> chooseInitial());
         // Dialog key listener runs before the focused native ListView, but
@@ -457,7 +471,10 @@ final class OnlineFontBrowser {
                 View row=super.getView(pos,recycled,parent);
                 TextView sample=row.findViewById(android.R.id.text2);
                 Entry entry=pos<visible.size()?visible.get(pos):null;
-                if(entry!=null)((TextView)row.findViewById(android.R.id.text1)).setText(browseLabel(entry));
+                TextView name=row.findViewById(android.R.id.text1);
+                name.setTextColor(activity.settingsTextColor());
+                sample.setTextColor(activity.settingsSecondaryColor());
+                if(entry!=null)name.setText(browseLabel(entry));
                 sample.setTypeface(android.graphics.Typeface.DEFAULT);
                 sample.setVisibility(showPreviews.isChecked()?View.VISIBLE:View.GONE);
                 if(entry!=null&&showPreviews.isChecked()){
@@ -481,8 +498,14 @@ final class OnlineFontBrowser {
         browseControls.setVisibility(installedMode?View.GONE:View.VISIBLE);
         showPreviews.setVisibility(installedMode?View.GONE:View.VISIBLE);
         installedControls.setVisibility(installedMode?View.VISIBLE:View.GONE);
-        adapter=installedMode?new ArrayAdapter<>(activity,android.R.layout.simple_list_item_multiple_choice,
-                new ArrayList<String>()):newBrowseAdapter();
+        adapter=installedMode?new ArrayAdapter<String>(activity,android.R.layout.simple_list_item_multiple_choice,
+                new ArrayList<String>()){
+            @Override public View getView(int pos,View recycled,android.view.ViewGroup parent){
+                TextView row=(TextView)super.getView(pos,recycled,parent);
+                row.setTextColor(activity.settingsTextColor());
+                return row;
+            }
+        }:newBrowseAdapter();
         list.setChoiceMode(installedMode?ListView.CHOICE_MODE_MULTIPLE:ListView.CHOICE_MODE_NONE);
         list.setAdapter(adapter);
         setBusy(false);filter();
