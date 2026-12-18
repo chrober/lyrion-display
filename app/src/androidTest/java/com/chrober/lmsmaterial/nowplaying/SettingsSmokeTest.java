@@ -671,7 +671,15 @@ public final class SettingsSmokeTest {
                 Button installed=fontBrowserField(b,"installedTab",Button.class);
                 Button selectAll=fontBrowserField(b,"selectAll",Button.class);
                 Button remove=fontBrowserField(b,"removeSelected",Button.class);
+                android.widget.CheckBox previews=fontBrowserField(b,"showPreviews",android.widget.CheckBox.class);
+                EditText search=fontBrowserField(b,"search",EditText.class);
                 try{
+                    scenario.onActivity(a->{
+                        assertEquals(a.settingsTextColor(),previews.getCurrentTextColor());
+                        assertEquals(a.settingsTextColor(),search.getCurrentTextColor());
+                        assertTrue(jump.getBackground() instanceof android.graphics.drawable.StateListDrawable);
+                        assertTrue(previews.getBackground() instanceof android.graphics.drawable.StateListDrawable);
+                    });
                     boolean[] ready={false};
                     for(int i=0;i<100&&!ready[0];i++){
                         instrumentation.waitForIdleSync();
