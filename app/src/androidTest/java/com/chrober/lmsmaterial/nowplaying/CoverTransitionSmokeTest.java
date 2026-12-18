@@ -359,7 +359,7 @@ public final class CoverTransitionSmokeTest {
                     + "pos.textContent='0:02';bar.children[0].style.width='10%';return;}"
                     + "if(t.started&&!t.afterUpdate){t.afterUpdate=true;"
                     + "t.live=pos.textContent==='0:02'&&bar.children[0].style.width==='10%';"
-                    + "t.stillFading=bar.hasAttribute(marker)&&count===5;}"
+                    + "t.stillFading=bar.hasAttribute(marker)&&count===6;}"
                     + "if(t.started&&!count){t.finished=true;t.elapsed=Date.now()-t.startedAt;"
                     + "observer.disconnect();clearInterval(timer);}"
                     + "}observer=new MutationObserver(record);observer.observe(document.getElementById('app'),{subtree:true,"
@@ -369,7 +369,7 @@ public final class CoverTransitionSmokeTest {
 
         void assertRecordedFade() throws Exception {
             await("window.fadeTrace.finished", "true");
-            assertEquals("All five native elements start together", "5", eval("window.fadeTrace.count"));
+            assertEquals("Track marker, title, extras and progress start together", "6", eval("window.fadeTrace.count"));
             assertEquals("Progress animates", "true", eval("window.fadeTrace.bar"));
             assertEquals("Track text animates", "true", eval("window.fadeTrace.text"));
             assertEquals("Outgoing text retained", "true", eval("window.fadeTrace.outgoing"));
