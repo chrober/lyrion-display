@@ -795,6 +795,18 @@ public final class SettingsSmokeTest {
                         if(!inputActive[0])android.os.SystemClock.sleep(50);
                     }
                     assertTrue("Search must establish an IME input connection",inputActive[0]);
+                    if(android.os.Build.VERSION.SDK_INT>=30){
+                        boolean[] keyboardVisible={false};
+                        for(int i=0;i<100&&!keyboardVisible[0];i++){
+                            instrumentation.waitForIdleSync();
+                            scenario.onActivity(a->{
+                                android.view.WindowInsets insets=dialog.getWindow().getDecorView().getRootWindowInsets();
+                                keyboardVisible[0]=insets!=null&&insets.isVisible(android.view.WindowInsets.Type.ime());
+                            });
+                            if(!keyboardVisible[0])android.os.SystemClock.sleep(50);
+                        }
+                        assertTrue("D-pad center must display the soft keyboard",keyboardVisible[0]);
+                    }
                     instrumentation.sendStringSync("music");
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->assertEquals("music",search.getText().toString()));
