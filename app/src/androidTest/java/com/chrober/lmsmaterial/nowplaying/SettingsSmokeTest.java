@@ -816,6 +816,35 @@ public final class SettingsSmokeTest {
                     instrumentation.sendStringSync("music");
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->assertEquals("music",search.getText().toString()));
+                    if(android.os.Build.VERSION.SDK_INT>=30){
+                        scenario.onActivity(a->{
+                            android.view.inputmethod.InputMethodManager ime=
+                                    (android.view.inputmethod.InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE);
+                            ime.hideSoftInputFromWindow(search.getWindowToken(),0);
+                        });
+                        boolean[] hidden={false};
+                        for(int i=0;i<100&&!hidden[0];i++){
+                            instrumentation.waitForIdleSync();
+                            scenario.onActivity(a->{
+                                android.view.WindowInsets insets=dialog.getWindow().getDecorView().getRootWindowInsets();
+                                hidden[0]=insets!=null&&!insets.isVisible(android.view.WindowInsets.Type.ime());
+                            });
+                            if(!hidden[0])android.os.SystemClock.sleep(50);
+                        }
+                        assertTrue("Keyboard must close before touch test",hidden[0]);
+                        instrumentation.setInTouchMode(true);
+                        scenario.onActivity(a->search.performClick());
+                        boolean[] shown={false};
+                        for(int i=0;i<100&&!shown[0];i++){
+                            instrumentation.waitForIdleSync();
+                            scenario.onActivity(a->{
+                                android.view.WindowInsets insets=dialog.getWindow().getDecorView().getRootWindowInsets();
+                                shown[0]=insets!=null&&insets.isVisible(android.view.WindowInsets.Type.ime());
+                            });
+                            if(!shown[0])android.os.SystemClock.sleep(50);
+                        }
+                        assertTrue("Touch must display the soft keyboard",shown[0]);
+                    }
                 }finally{scenario.onActivity(a->dialog.dismiss());}
             }
         }finally{
