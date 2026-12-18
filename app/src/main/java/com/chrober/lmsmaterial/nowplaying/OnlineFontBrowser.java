@@ -26,7 +26,8 @@ import org.json.JSONObject;
 final class OnlineFontBrowser {
     static final String BROWSE_LABEL = "Manage online fonts…";
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
-    private static final ExecutorService PREVIEWS = Executors.newSingleThreadExecutor();
+    private static final int MAX_PREVIEW_LOADS=3;
+    private static final ExecutorService PREVIEWS = Executors.newFixedThreadPool(MAX_PREVIEW_LOADS);
     private final android.os.Handler previewHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private final java.util.LinkedHashMap<String,android.graphics.Typeface> previewFaces=
             new java.util.LinkedHashMap<String,android.graphics.Typeface>(32,0.75f,true){
@@ -47,7 +48,10 @@ final class OnlineFontBrowser {
     private boolean changingPermission, localBusy;
     private android.widget.Button browseTab,installedTab,selectAll,removeSelected;
     private LinearLayout installedControls;
-    private boolean installedMode, previewBusy;
+    private boolean installedMode;
+    private final java.util.Set<String> previewInFlight=new java.util.HashSet<>();
+    private android.widget.Button closeButton,refreshButton;
+    private View browseIndicator,installedIndicator;
     private volatile boolean closed;
     private boolean scrolling;
     private int navigationKey=KeyEvent.KEYCODE_UNKNOWN;
@@ -105,10 +109,31 @@ final class OnlineFontBrowser {
     private int dp(int n) {return Math.round(n*activity.getResources().getDisplayMetrics().density);}
 
     void show() {
+        android.widget.FrameLayout root=new android.widget.FrameLayout(activity);
+        root.setBackgroundColor(activity.settingsBackgroundColor());
         LinearLayout content=new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(28),dp(8),dp(28),dp(12));
-        content.setBackgroundColor(activity.settingsBackgroundColor());
+        content.setPadding(dp(28),dp(12),dp(28),dp(12));
+        int column=Math.min(activity.getResources().getDisplayMetrics().widthPixels,dp(720));
+        root.addView(content,new android.widget.FrameLayout.LayoutParams(column,-1,android.view.Gravity.TOP|android.view.Gravity.CENTER_HORIZONTAL));
+        TextView heading=activity.label("Manage online fonts",28,activity.settingsTextColor(),true);
+        content.addView(heading,new LinearLayout.LayoutParams(-1,-2));
+        // Controls can scroll independently on short TV displays. The weighted
+        // list below is measured in the remaining visible window, never behind
+        // the dialog's footer or outside its viewport.
+        android.widget.ScrollView headerScroll=new android.widget.ScrollView(activity){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                int limit=Math.max(dp(96),Math.round(getResources().getDisplayMetrics().heightPixels*0.40f));
+                int mode=View.MeasureSpec.getMode(heightSpec);
+                int size=View.MeasureSpec.getSize(heightSpec);
+                int bounded=mode==View.MeasureSpec.UNSPECIFIED?limit:Math.min(size,limit);
+                super.onMeasure(widthSpec,View.MeasureSpec.makeMeasureSpec(bounded,View.MeasureSpec.AT_MOST));
+            }
+        };
+        LinearLayout header=new LinearLayout(activity);
+        header.setOrientation(LinearLayout.VERTICAL);
+        headerScroll.addView(header,new android.widget.ScrollView.LayoutParams(-1,-2));
+        content.addView(headerScroll,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout privacyControls=new LinearLayout(activity);
         allowOnline=new android.widget.CheckBox(activity);
         allowOnline.setText("Allow online font access");
@@ -118,20 +143,22 @@ final class OnlineFontBrowser {
         android.widget.Button privacy=activity.button("Privacy information");
         privacy.setOnClickListener(v -> showPrivacyInformation());
         privacyControls.addView(privacy,new LinearLayout.LayoutParams(-2,-2));
-        content.addView(privacyControls,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(privacyControls,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout tabs=new LinearLayout(activity);
-        browseTab=activity.button("Browse");
-        installedTab=activity.button("Installed (0)");
-        tabs.addView(browseTab,new LinearLayout.LayoutParams(0,-2,1));
-        tabs.addView(installedTab,new LinearLayout.LayoutParams(0,-2,1));
-        content.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
+        browseTab=tab("Browse");
+        installedTab=tab("Installed (0)");
+        browseIndicator=new View(activity);installedIndicator=new View(activity);
+        tabs.addView(tabItem(browseTab,browseIndicator),new LinearLayout.LayoutParams(0,-2,1));
+        tabs.addView(tabItem(installedTab,installedIndicator),new LinearLayout.LayoutParams(0,-2,1));
+        updateTabs();
+        header.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
         search=new EditText(activity);
         search.setSingleLine(true);search.setHint("Search fonts…");
         search.setContentDescription("Search fonts");
         search.setTextColor(activity.settingsTextColor());
         search.setHintTextColor(activity.settingsSecondaryColor());
         search.setTextSize(18);
-        content.addView(activity.framedControl(search),new LinearLayout.LayoutParams(-1,-2));
+        header.addView(activity.framedControl(search),new LinearLayout.LayoutParams(-1,-2));
         browseControls=new LinearLayout(activity);
         browseControls.setGravity(android.view.Gravity.CENTER_VERTICAL);
         category=new Spinner(activity);
@@ -145,20 +172,20 @@ final class OnlineFontBrowser {
         jumpTo.setContentDescription("Jump to font initial");
         jumpTo.setEnabled(false);
         browseControls.addView(jumpTo,new LinearLayout.LayoutParams(-2,-2));
-        content.addView(browseControls,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(browseControls,new LinearLayout.LayoutParams(-1,-2));
         showPreviews=new android.widget.CheckBox(activity);
         showPreviews.setText("Show previews");activity.styleSettingsCheckbox(showPreviews);
         showPreviews.setChecked(options.showPreviews);
-        content.addView(showPreviews,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(showPreviews,new LinearLayout.LayoutParams(-1,-2));
         installedControls=new LinearLayout(activity);
         selectAll=activity.button("Select all");
         removeSelected=activity.button("Remove selected");
         installedControls.addView(selectAll,new LinearLayout.LayoutParams(0,-2,1));
         installedControls.addView(removeSelected,new LinearLayout.LayoutParams(0,-2,1));
         installedControls.setVisibility(View.GONE);
-        content.addView(installedControls,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(installedControls,new LinearLayout.LayoutParams(-1,-2));
         status=activity.label("Loading font catalogue…",14,activity.settingsSecondaryColor(),false);
-        content.addView(status,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(status,new LinearLayout.LayoutParams(-1,-2));
         list=new ListView(activity){
             @Override protected void onFocusChanged(boolean focused,int direction,android.graphics.Rect previous){
                 super.onFocusChanged(focused,direction,previous);
@@ -167,26 +194,20 @@ final class OnlineFontBrowser {
         };
         adapter=newBrowseAdapter();
         list.setAdapter(adapter);
-        int height=Math.max(dp(120),Math.min(dp(360),activity.getResources().getDisplayMetrics().heightPixels/2));
-        content.addView(list,new LinearLayout.LayoutParams(-1,height));
-        TextView heading=activity.label("Manage online fonts",28,activity.settingsTextColor(),true);
-        heading.setPadding(dp(28),dp(22),dp(28),dp(8));
-        heading.setBackgroundColor(activity.settingsBackgroundColor());
-        dialog=new AlertDialog.Builder(activity).setCustomTitle(heading)
-                .setView(content).setNegativeButton("Close",null)
-                .setNeutralButton("Refresh",null).create();
+        content.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout actions=new LinearLayout(activity);
+        refreshButton=activity.button("Refresh");closeButton=activity.button("Close");
+        actions.addView(refreshButton,new LinearLayout.LayoutParams(0,-2,1));
+        actions.addView(closeButton,new LinearLayout.LayoutParams(0,-2,1));
+        content.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        dialog=new AlertDialog.Builder(activity).setView(root).create();
         dialog.show();
-        if(dialog.getWindow()!=null)dialog.getWindow().setBackgroundDrawable(
-                new android.graphics.drawable.ColorDrawable(activity.settingsBackgroundColor()));
-        for(int which:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
-            android.widget.Button control=dialog.getButton(which);
-            android.widget.Button styled=activity.button(control.getText().toString());
-            control.setAllCaps(false);
-            control.setTextSize(16);
-            control.setTextColor(styled.getTextColors());
-            control.setBackground(styled.getBackground());
+        if(dialog.getWindow()!=null){
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(activity.settingsBackgroundColor()));
+            dialog.getWindow().setLayout(-1,-1);
         }
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> refresh(true));
+        closeButton.setOnClickListener(v -> dialog.dismiss());
+        refreshButton.setOnClickListener(v -> refresh(true));
         jumpTo.setOnClickListener(v -> chooseInitial());
         // Dialog key listener runs before the focused native ListView, but
         // never claims media or directional keys outside that list.
@@ -310,11 +331,11 @@ final class OnlineFontBrowser {
         FontsourceClient.Session old=session;session=null;
         if(old!=null)old.cancel();
         previewHandler.removeCallbacks(previewTask);
-        previewBusy=false;previewFaces.clear();previewFailed.clear();incompatible.clear();
+        previewInFlight.clear();previewFaces.clear();previewFailed.clear();incompatible.clear();
         // Retain the user's preview preference. Online permission is
         // independently required before any preview request can start.
         dialog.setCancelable(true);
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+        closeButton.setEnabled(true);
         setBusy(false);
         switchTab(true);
         loadInstalled();
@@ -353,7 +374,7 @@ final class OnlineFontBrowser {
     }
     private void setBusy(boolean value) {
         busy=value;
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!value&&!installedMode&&online());
+        refreshButton.setEnabled(!value&&!installedMode&&online());
         browseTab.setEnabled(!value&&installedMode&&online());
         installedTab.setEnabled(!value&&!installedMode);
         allowOnline.setEnabled(!localBusy);
@@ -489,9 +510,44 @@ final class OnlineFontBrowser {
         };
     }
 
+    private android.widget.Button tab(String label){
+        android.widget.Button button=new android.widget.Button(activity);
+        button.setAllCaps(false);button.setText(label);button.setTextSize(16);
+        button.setTextColor(activity.settingsTextColor());
+        android.graphics.drawable.StateListDrawable background=new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.GradientDrawable focused=new android.graphics.drawable.GradientDrawable();
+        focused.setColor((activity.settingsAccentColor() & 0x00ffffff) | 0x33000000);
+        focused.setCornerRadius(dp(6));
+        background.addState(new int[]{android.R.attr.state_focused},focused);
+        background.addState(new int[]{},new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+        button.setBackground(background);
+        button.setMinHeight(dp(44));
+        button.setAccessibilityDelegate(new View.AccessibilityDelegate(){
+            @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info){
+                super.onInitializeAccessibilityNodeInfo(host,info);
+                info.setClassName("android.app.ActionBar$Tab");
+                info.setSelected(host.isSelected());
+            }
+        });
+        return button;
+    }
+    private View tabItem(android.widget.Button tab,View indicator){
+        LinearLayout item=new LinearLayout(activity);item.setOrientation(LinearLayout.VERTICAL);
+        item.addView(tab,new LinearLayout.LayoutParams(-1,-2));
+        item.addView(indicator,new LinearLayout.LayoutParams(-1,dp(3)));
+        return item;
+    }
+    private void updateTabs(){
+        if(browseTab==null||installedTab==null||browseIndicator==null||installedIndicator==null)return;
+        browseTab.setSelected(!installedMode);installedTab.setSelected(installedMode);
+        browseIndicator.setBackgroundColor(!installedMode?activity.settingsAccentColor():android.graphics.Color.TRANSPARENT);
+        installedIndicator.setBackgroundColor(installedMode?activity.settingsAccentColor():android.graphics.Color.TRANSPARENT);
+    }
+
     private void switchTab(boolean installedOnly) {
         if(busy||installedMode==installedOnly||(!installedOnly&&!online()))return;
         installedMode=installedOnly;
+        updateTabs();
         returnFontId=null;
         marked.clear();previewHandler.removeCallbacks(previewTask);
         navigationKey=KeyEvent.KEYCODE_UNKNOWN;
@@ -531,7 +587,7 @@ final class OnlineFontBrowser {
                 .setMessage("If the active font is removed, Material Skin's default font will be used.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{
                     localBusy=true;setBusy(true);dialog.setCancelable(false);
-                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+                    closeButton.setEnabled(false);
                     WORKER.execute(() -> {
                         List<String> removed=new ArrayList<>();
                         for(String id:ids)if(store.remove(id))removed.add(id);
@@ -543,7 +599,7 @@ final class OnlineFontBrowser {
                                 removedKeys.add(DownloadedFontStore.KEY_PREFIX+id);}
                             if(!removedKeys.isEmpty())listener.removed(removedKeys);
                             localBusy=false;setBusy(false);dialog.setCancelable(true);
-                            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                            closeButton.setEnabled(true);
                             filter();if(removed.size()!=ids.size())status.setText("Some fonts could not be removed");
                         });
                     });
@@ -661,22 +717,22 @@ final class OnlineFontBrowser {
     private void schedulePreviews() {
         previewHandler.removeCallbacks(previewTask);
         if(!closed&&online()&&!installedMode&&!busy&&!scrolling
-                &&navigationKey==KeyEvent.KEYCODE_UNKNOWN&&!previewBusy&&showPreviews!=null&&showPreviews.isChecked())
-            previewHandler.postDelayed(previewTask,350);
+                &&navigationKey==KeyEvent.KEYCODE_UNKNOWN&&showPreviews!=null&&showPreviews.isChecked())
+            previewHandler.postDelayed(previewTask,200);
     }
     private void loadVisiblePreview() {
         if(!active()||!online()||installedMode||busy||scrolling
-                ||navigationKey!=KeyEvent.KEYCODE_UNKNOWN||previewBusy||!showPreviews.isChecked())return;
+                ||navigationKey!=KeyEvent.KEYCODE_UNKNOWN||!showPreviews.isChecked())return;
         int first=Math.max(0,list.getFirstVisiblePosition()),last=Math.min(visible.size()-1,list.getLastVisiblePosition());
-        Entry candidate=null;
-        for(int i=first;i<=last;i++){
-            Entry e=visible.get(i);
-            if(!previewFaces.containsKey(e.id)&&!previewFailed.contains(e.id)&&!incompatible.contains(e.id)){
-                candidate=e;break;
-            }
+        for(int i=first;i<=last&&previewInFlight.size()<MAX_PREVIEW_LOADS;i++){
+            Entry entry=visible.get(i);
+            if(previewFaces.containsKey(entry.id)||previewFailed.contains(entry.id)||
+                    incompatible.contains(entry.id)||previewInFlight.contains(entry.id))continue;
+            previewInFlight.add(entry.id);
+            loadPreview(entry,session);
         }
-        if(candidate==null)return;
-        final Entry entry=candidate;final FontsourceClient.Session request=session;previewBusy=true;
+    }
+    private void loadPreview(Entry entry,FontsourceClient.Session request){
         PREVIEWS.execute(() -> {
             android.graphics.Typeface face=null;boolean unsupported=false;
             try {
@@ -690,19 +746,18 @@ final class OnlineFontBrowser {
             }
             final android.graphics.Typeface result=face;final boolean bad=unsupported;
             postOnline(request,() -> {
-                previewBusy=false;
+                previewInFlight.remove(entry.id);
                 if(result!=null)previewFaces.put(entry.id,result);
                 else if(bad)incompatible.add(entry.id);else previewFailed.add(entry.id);
                 if(!installedMode){
-                    // Update only attached rows to preserve TV focus and scroll position.
                     for(int i=0;i<list.getChildCount();i++){
                         int position=list.getFirstVisiblePosition()+i;
                         if(position>=0&&position<visible.size()&&entry.id.equals(visible.get(position).id))
                             adapter.getView(position,list.getChildAt(i),list);
                     }
                 }
-                // The initial debounce protects scrolling; subsequent visible
-                // rows can be loaded immediately while the list remains idle.
+                // Reevaluate the current viewport: a completed old request
+                // must never enqueue the rest of an obsolete scroll position.
                 if(!closed&&online()&&!installedMode&&!busy&&!scrolling
                         &&navigationKey==KeyEvent.KEYCODE_UNKNOWN&&showPreviews.isChecked())
                     previewHandler.post(previewTask);
@@ -765,14 +820,14 @@ final class OnlineFontBrowser {
                 .setNegativeButton("Cancel",null).setPositiveButton("Remove",(confirm,w)->{
                     localBusy=true;setBusy(true);
                     dialog.setCancelable(false);
-                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+                    closeButton.setEnabled(false);
                     WORKER.execute(() -> {
                         boolean removed=store.remove(entry.id);
                         List<DownloadedFontStore.Font> remaining=store.installed();
                         post(() -> {
                             installed=remaining;localBusy=false;setBusy(false);
                             dialog.setCancelable(true);
-                            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                            closeButton.setEnabled(true);
                             if(removed){
                                 sizes.remove(entry.id);
                                 listener.removed(Collections.singletonList(DownloadedFontStore.KEY_PREFIX+entry.id));
