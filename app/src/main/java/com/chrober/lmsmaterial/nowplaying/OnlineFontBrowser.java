@@ -200,9 +200,13 @@ final class OnlineFontBrowser {
         actions.addView(refreshButton,new LinearLayout.LayoutParams(0,-2,1));
         actions.addView(closeButton,new LinearLayout.LayoutParams(0,-2,1));
         content.addView(actions,new LinearLayout.LayoutParams(-1,-2));
-        dialog=new AlertDialog.Builder(activity).setView(root).create();
+        dialog=new AlertDialog.Builder(activity).create();
         dialog.show();
         if(dialog.getWindow()!=null){
+            // Replace AlertDialog's intrinsic custom panel: it can measure a
+            // tall child and then clip it. A window-owned root receives the
+            // real available height, so the weighted list is its true viewport.
+            dialog.getWindow().setContentView(root);
             dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(activity.settingsBackgroundColor()));
             dialog.getWindow().setLayout(-1,-1);
         }
