@@ -657,8 +657,11 @@ final class OnlineFontBrowser {
         PREVIEWS.execute(() -> {
             android.graphics.Typeface face=null;boolean unsupported=false;
             try {
-                DownloadedFontStore.Plan plan=DownloadedFontStore.prepare(entry.id,request);
-                if(!closed)face=previewCache.get(plan,request);
+                face=previewCache.getFresh(entry.id,System.currentTimeMillis());
+                if(face==null && !closed) {
+                    DownloadedFontStore.Plan plan=DownloadedFontStore.prepare(entry.id,request);
+                    if(!closed)face=previewCache.get(plan,request);
+                }
             }catch(Exception e){
                 unsupported=e.getMessage()!=null&&e.getMessage().contains("No compatible static");
             }
@@ -675,7 +678,11 @@ final class OnlineFontBrowser {
                             adapter.getView(position,list.getChildAt(i),list);
                     }
                 }
-                schedulePreviews();
+                // The initial debounce protects scrolling; subsequent visible
+                // rows can be loaded immediately while the list remains idle.
+                if(!closed&&online()&&!installedMode&&!busy&&!scrolling
+                        &&navigationKey==KeyEvent.KEYCODE_UNKNOWN&&showPreviews.isChecked())
+                    previewHandler.post(previewTask);
             });
         });
     }
