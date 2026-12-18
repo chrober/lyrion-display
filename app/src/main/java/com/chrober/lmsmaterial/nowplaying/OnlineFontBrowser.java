@@ -109,6 +109,12 @@ final class OnlineFontBrowser {
         LinearLayout content=new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(20),dp(8),dp(20),0);
+        android.widget.ScrollView headerScroll=new android.widget.ScrollView(activity);
+        headerScroll.setFillViewport(false);
+        LinearLayout header=new LinearLayout(activity);
+        header.setOrientation(LinearLayout.VERTICAL);
+        headerScroll.addView(header,new android.widget.ScrollView.LayoutParams(-1,-2));
+        content.addView(headerScroll,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout privacyControls=new LinearLayout(activity);
         allowOnline=new android.widget.CheckBox(activity);
         allowOnline.setText("Allow online font access");
@@ -118,17 +124,17 @@ final class OnlineFontBrowser {
         privacy.setText("Privacy information");
         privacy.setOnClickListener(v -> showPrivacyInformation());
         privacyControls.addView(privacy,new LinearLayout.LayoutParams(-2,-2));
-        content.addView(privacyControls,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(privacyControls,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout tabs=new LinearLayout(activity);
         browseTab=new android.widget.Button(activity);browseTab.setText("Browse");
         installedTab=new android.widget.Button(activity);installedTab.setText("Installed (0)");
         tabs.addView(browseTab,new LinearLayout.LayoutParams(0,-2,1));
         tabs.addView(installedTab,new LinearLayout.LayoutParams(0,-2,1));
-        content.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
         search=new EditText(activity);
         search.setSingleLine(true);search.setHint("Search fonts…");
         search.setContentDescription("Search fonts");
-        content.addView(search,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(search,new LinearLayout.LayoutParams(-1,-2));
         browseControls=new LinearLayout(activity);
         browseControls.setGravity(android.view.Gravity.CENTER_VERTICAL);
         category=new Spinner(activity);
@@ -144,20 +150,20 @@ final class OnlineFontBrowser {
         jumpTo.setContentDescription("Jump to font initial");
         jumpTo.setEnabled(false);
         browseControls.addView(jumpTo,new LinearLayout.LayoutParams(-2,-2));
-        content.addView(browseControls,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(browseControls,new LinearLayout.LayoutParams(-1,-2));
         showPreviews=new android.widget.CheckBox(activity);
         showPreviews.setText("Show previews");showPreviews.setChecked(options.showPreviews);
-        content.addView(showPreviews,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(showPreviews,new LinearLayout.LayoutParams(-1,-2));
         installedControls=new LinearLayout(activity);
         selectAll=new android.widget.Button(activity);selectAll.setText("Select all");
         removeSelected=new android.widget.Button(activity);removeSelected.setText("Remove selected");
         installedControls.addView(selectAll,new LinearLayout.LayoutParams(0,-2,1));
         installedControls.addView(removeSelected,new LinearLayout.LayoutParams(0,-2,1));
         installedControls.setVisibility(View.GONE);
-        content.addView(installedControls,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(installedControls,new LinearLayout.LayoutParams(-1,-2));
         status=new TextView(activity);
         status.setText("Loading font catalogue…");
-        content.addView(status,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(status,new LinearLayout.LayoutParams(-1,-2));
         list=new ListView(activity){
             @Override protected void onFocusChanged(boolean focused,int direction,android.graphics.Rect previous){
                 super.onFocusChanged(focused,direction,previous);
@@ -172,18 +178,27 @@ final class OnlineFontBrowser {
                 .setView(content).setNegativeButton("Close",null)
                 .setNeutralButton("Refresh",null).create();
         dialog.show();
-        // AlertDialog may clip a fixed-height custom view on short TV screens.
-        // Make the ListView's measured viewport match the actually visible area,
-        // so its native D-pad scrolling never selects rows below that viewport.
+        // A short TV window may clip the custom content. Preserve a usable
+        // list viewport by making the controls above it independently scrollable.
         list.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             if(closed || !dialog.isShowing() || list.getHeight()<=0)return;
-            android.graphics.Rect visibleRect=new android.graphics.Rect();
-            if(!list.getGlobalVisibleRect(visibleRect))return;
-            int clipped=list.getHeight()-visibleRect.height();
+            android.graphics.Rect contentVisible=new android.graphics.Rect();
+            if(!content.getGlobalVisibleRect(contentVisible))return;
+            int[] location=new int[2];
+            list.getLocationOnScreen(location);
+            int clipped=location[1]+list.getHeight()-contentVisible.bottom;
             if(clipped<=1)return;
-            android.view.ViewGroup.LayoutParams params=list.getLayoutParams();
-            int target=Math.max(dp(48),list.getHeight()-clipped);
-            if(target<params.height){params.height=target;list.setLayoutParams(params);}
+            android.view.ViewGroup.LayoutParams headerParams=headerScroll.getLayoutParams();
+            int headerHeight=headerScroll.getHeight();
+            int reduction=Math.min(clipped,Math.max(0,headerHeight-dp(48)));
+            if(reduction>0){
+                headerParams.height=headerHeight-reduction;
+                headerScroll.setLayoutParams(headerParams);
+                return;
+            }
+            android.view.ViewGroup.LayoutParams listParams=list.getLayoutParams();
+            int target=Math.max(dp(96),list.getHeight()-clipped);
+            if(target<listParams.height){listParams.height=target;list.setLayoutParams(listParams);}
         });
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> refresh(true));
         jumpTo.setOnClickListener(v -> chooseInitial());
