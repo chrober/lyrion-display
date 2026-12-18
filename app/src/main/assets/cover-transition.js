@@ -570,6 +570,11 @@
             for(var j=0;j<children.length;j++){
                 var node=children[j],old=copies[j],before=v.rows[j];
                 if(node.textContent!==before.text){
+                    // Typography snapshots freeze opacity with !important.
+                    // An important inline declaration defeats both CSS
+                    // transitions and keyframe animation on this clone.
+                    // Leave the native element and nested typography intact.
+                    old.style.removeProperty('opacity');
                     old.style.transition=transition;
                     if(advancedText()){
                         queueEffect(v,old,textEffect,'outgoing');
