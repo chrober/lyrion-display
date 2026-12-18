@@ -669,6 +669,7 @@ public final class SettingsSmokeTest {
                 Button jump=fontBrowserField(b,"jumpTo",Button.class);
                 View category=fontBrowserField(b,"category",View.class);
                 Button installed=fontBrowserField(b,"installedTab",Button.class);
+                Button browse=fontBrowserField(b,"browseTab",Button.class);
                 Button selectAll=fontBrowserField(b,"selectAll",Button.class);
                 Button remove=fontBrowserField(b,"removeSelected",Button.class);
                 android.widget.CheckBox previews=fontBrowserField(b,"showPreviews",android.widget.CheckBox.class);
@@ -688,6 +689,25 @@ public final class SettingsSmokeTest {
                     }
                     assertTrue("Fixture catalogue did not load",ready[0]);
                     scenario.onActivity(a->{
+                        assertTrue(browse.isSelected());assertFalse(installed.isSelected());
+                        int height=Math.round(520*a.getResources().getDisplayMetrics().density);
+                        dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,height);
+                        assertTrue(list.requestFocus());list.setSelection(0);
+                    });
+                    instrumentation.waitForIdleSync();
+                    for(int i=0;i<15;i++){
+                        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->{
+                            View row=list.getSelectedView();assertNotNull(row);
+                            android.graphics.Rect visibleRow=new android.graphics.Rect();
+                            assertTrue("Selected row must be visible",row.getGlobalVisibleRect(visibleRow));
+                            assertEquals("Selected row must be fully visible",row.getHeight(),visibleRow.height());
+                        });
+                    }
+                    scenario.onActivity(a->{
+                        dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT);
                         assertTrue(list.requestFocus());
                         list.setSelectionFromTop(35,0);
                     });
@@ -714,6 +734,7 @@ public final class SettingsSmokeTest {
                         assertEquals(35,list.getSelectedItemPosition());
                         assertEquals(top[0],list.getSelectedView().getTop());
                         installed.performClick();
+                        assertTrue(installed.isSelected());assertFalse(browse.isSelected());
                         assertEquals(3,list.getCount());
                         assertTrue(list.requestFocus());
                         list.setSelection(1);
