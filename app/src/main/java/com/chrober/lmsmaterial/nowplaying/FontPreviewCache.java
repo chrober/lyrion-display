@@ -33,21 +33,25 @@ final class FontPreviewCache {
         catch(RuntimeException invalid){newest.delete();return null;}
     }
 
-    synchronized Typeface get(DownloadedFontStore.Plan plan, FontsourceClient.Transport transport)
+    Typeface get(DownloadedFontStore.Plan plan, FontsourceClient.Transport transport)
             throws Exception {
         DownloadedFontStore.Face face=plan.preview();
         if(face==null||face.ttf.isEmpty())throw new IOException("No Latin preview available");
-        if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Cannot create preview cache");
+        if(!root.isDirectory()&&!root.mkdirs()&&!root.isDirectory())throw new IOException("Cannot create preview cache");
         File file=new File(root,plan.id.length()+"-"+plan.id+"--"+plan.version+"-"+face.weight+".ttf");
-        if(file.isFile()) {
-            try {
-                Typeface cached=Typeface.createFromFile(file);
-                // The online preflight confirmed that this version remains current.
-                file.setLastModified(System.currentTimeMillis());
-                prune(file);
-                return cached;
-            }catch(RuntimeException invalid){file.delete();}
+        synchronized(this){
+            if(file.isFile()) {
+                try {
+                    Typeface cached=Typeface.createFromFile(file);
+                    // The online preflight confirmed that this version remains current.
+                    file.setLastModified(System.currentTimeMillis());
+                    prune(file);
+                    return cached;
+                }catch(RuntimeException invalid){file.delete();}
+            }
         }
+        // Do not hold the cache lock while waiting for the network: a slow
+        // font must not block other already-cached or visible previews.
         byte[] bytes=transport.get(face.ttf,null,MAX_PREVIEW_BYTES).body;
         if(bytes.length<12||bytes.length>MAX_PREVIEW_BYTES
                 ||!((bytes[0]==0&&bytes[1]==1&&bytes[2]==0&&bytes[3]==0)
@@ -57,11 +61,13 @@ final class FontPreviewCache {
         try {
             try(FileOutputStream output=new FileOutputStream(temporary)){output.write(bytes);}
             Typeface.createFromFile(temporary);
-            if(!temporary.renameTo(file))throw new IOException("Cannot save preview");
-            Typeface result=Typeface.createFromFile(file);
-            file.setLastModified(System.currentTimeMillis());
-            prune(file);
-            return result;
+            synchronized(this){
+                if(!temporary.renameTo(file))throw new IOException("Cannot save preview");
+                Typeface result=Typeface.createFromFile(file);
+                file.setLastModified(System.currentTimeMillis());
+                prune(file);
+                return result;
+            }
         }finally{if(temporary.exists())temporary.delete();}
     }
 
@@ -70,10 +76,10 @@ final class FontPreviewCache {
         if(files==null)return;
         Arrays.sort(files,(a,b)->Long.compare(a.lastModified(),b.lastModified()));
         long bytes=0;int count=0;
-        for(File f:files)if(f.isFile()){bytes+=f.length();count++;}
+        for(File f:files)if(f.isFile()&&f.getName().endsWith(".ttf")){bytes+=f.length();count++;}
         for(File f:files){
             if(count<=MAX_FILES&&bytes<=MAX_BYTES)break;
-            if(f.equals(keep)||!f.isFile())continue;
+            if(f.equals(keep)||!f.isFile()||!f.getName().endsWith(".ttf"))continue;
             long length=f.length();if(f.delete()){count--;bytes-=length;}
         }
     }
