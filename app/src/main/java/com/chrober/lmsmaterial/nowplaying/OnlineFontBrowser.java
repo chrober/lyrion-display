@@ -159,6 +159,12 @@ final class OnlineFontBrowser {
         search.setTextColor(activity.settingsTextColor());
         search.setHintTextColor(activity.settingsSecondaryColor());
         search.setTextSize(18);
+        search.setOnClickListener(v -> showSearchKeyboard());
+        search.setOnKeyListener((v,key,event)->{
+            if(key!=KeyEvent.KEYCODE_DPAD_CENTER)return false;
+            if(event.getAction()==KeyEvent.ACTION_UP)showSearchKeyboard();
+            return event.getAction()==KeyEvent.ACTION_DOWN||event.getAction()==KeyEvent.ACTION_UP;
+        });
         header.addView(activity.framedControl(search),new LinearLayout.LayoutParams(-1,-2));
         browseControls=new LinearLayout(activity);
         browseControls.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -318,6 +324,16 @@ final class OnlineFontBrowser {
                                 .setMessage(FontsourceConsent.POLICY_URL).setPositiveButton("Close",null).show();
                     }
                 }).show();
+    }
+
+    private void showSearchKeyboard(){
+        search.requestFocus();
+        search.post(() -> {
+            if(!active()||!search.hasFocus())return;
+            android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)
+                    activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+            if(ime!=null)ime.showSoftInput(search,0);
+        });
     }
 
     private void requestPermission() {
