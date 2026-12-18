@@ -72,6 +72,7 @@ public final class MainActivity extends Activity {
     private static final String KEY_SHOW_PLAYER_NAME = "show_player_name";
     private static final String KEY_SHOW_TRACK_NUMBER = "show_track_number";
     private static final String KEY_SHOW_BACKGROUND_IMAGE = "show_background_image";
+    private static final String KEY_DISPLAY_FONT = "display_font";
     private static final String KEY_COVER_TRANSITION = "cover_transition";
     private static final String KEY_BACKGROUND_TRANSITION = "background_transition";
     private static final String KEY_TRACK_TEXT_TRANSITION = "track_text_transition";
@@ -158,9 +159,13 @@ public final class MainActivity extends Activity {
     private String settingsSessionFocus;
     private boolean settingsSessionPositionSaved;
     private int focusAfterAppearanceChange = -1;
+    private OnlineFontBrowser.SessionOptions fontBrowserSession = new OnlineFontBrowser.SessionOptions();
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Object retained = getLastNonConfigurationInstance();
+        if (retained instanceof OnlineFontBrowser.SessionOptions)
+            fontBrowserSession = (OnlineFontBrowser.SessionOptions) retained;
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         // A legacy background-only "none" selection now means native
         // rendering for the entire Now Playing UI. Preserve other choices.
@@ -233,6 +238,10 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(displayDiagnostics);
         updateWakeFlag();
         super.onPause();
+    }
+
+    @Override public Object onRetainNonConfigurationInstance() {
+        return fontBrowserSession;
     }
 
     @Override protected void onDestroy() {
@@ -406,6 +415,16 @@ public final class MainActivity extends Activity {
                         : "Accent follows Material Skin's current album cover.",
                     14, SUBTEXT, false), 0, 8);
         }
+        add(content, label("Display font", 15, SUBTEXT, false), 3, 0);
+        Spinner fontSpinner = new Spinner(this);
+        fontSpinner.setTag("settings:" + KEY_DISPLAY_FONT);
+        fontSpinner.setContentDescription("Display font");
+        bindDisplayFontSpinner(fontSpinner);
+        add(content, framedControl(fontSpinner), 4, 6);
+        Button manageFonts=button(OnlineFontBrowser.BROWSE_LABEL);
+        manageFonts.setTag("settings:manage_online_fonts");
+        manageFonts.setOnClickListener(v -> openFontManager(fontSpinner));
+        add(content,manageFonts,0,8);
         CheckBox backgroundCheckbox = displayCheckbox("Show background image",
                 prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true), KEY_SHOW_BACKGROUND_IMAGE);
         add(content, backgroundCheckbox, 0, 6);
@@ -703,7 +722,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private <T> ArrayAdapter<T> themedSpinnerAdapter(List<T> items) {
+    <T> ArrayAdapter<T> themedSpinnerAdapter(List<T> items) {
         ArrayAdapter<T> adapter = new ArrayAdapter<T>(this,
                 android.R.layout.simple_spinner_item, items) {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
@@ -715,6 +734,78 @@ public final class MainActivity extends Activity {
         };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         return adapter;
+    }
+
+    private void openFontManager(Spinner spinner) {
+        DownloadedFontStore store=new DownloadedFontStore(getFilesDir());
+        new OnlineFontBrowser(this,store,fontBrowserSession,new OnlineFontBrowser.Listener(){
+            @Override public void removed(List<String> keys){
+                if(keys.contains(prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT)))
+                    prefs.edit().putString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT).apply();
+            }
+            @Override public void closed(){
+                bindDisplayFontSpinner(spinner);
+            }
+        }).show();
+    }
+
+    private void bindDisplayFontSpinner(Spinner spinner) {
+        DownloadedFontStore store=new DownloadedFontStore(getFilesDir());
+        List<String[]> options=new ArrayList<>();
+        for(int i=0;i<DisplayFonts.KEYS.length;i++)
+            options.add(new String[]{DisplayFonts.KEYS[i],DisplayFonts.LABELS[i]});
+        List<DownloadedFontStore.Font> downloaded=store.installed();
+        java.util.Collections.sort(downloaded,(a,b)->{
+            int cmp=a.family.compareToIgnoreCase(b.family);
+            return cmp==0?a.id.compareTo(b.id):cmp;
+        });
+        if(!downloaded.isEmpty()){
+            options.add(new String[]{null,"Downloaded fonts"});
+            for(DownloadedFontStore.Font font:downloaded)
+                options.add(new String[]{font.key(),font.family});
+        }
+        List<String> labels=new ArrayList<>();
+        for(String[] option:options)labels.add(option[1]);
+        String saved=prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT);
+        int selected=0;
+        for(int i=0;i<options.size();i++)if(saved.equals(options.get(i)[0]))selected=i;
+        if(!saved.equals(options.get(selected)[0]))
+            prefs.edit().putString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT).apply();
+        ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels){
+            @Override public boolean areAllItemsEnabled(){return downloaded.isEmpty();}
+            @Override public boolean isEnabled(int position){return options.get(position)[0]!=null;}
+            @Override public View getView(int position,View convertView,ViewGroup parent){
+                TextView view=(TextView)super.getView(position,convertView,parent);
+                view.setTextColor(TEXT);view.setTextSize(17);return view;
+            }
+            @Override public View getDropDownView(int position,View convertView,ViewGroup parent){
+                TextView view=(TextView)super.getDropDownView(position,convertView,parent);
+                boolean heading=!isEnabled(position);
+                view.setTextSize(heading?13:17);
+                view.setTypeface(android.graphics.Typeface.DEFAULT,heading?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
+                view.setEnabled(!heading);
+                view.setAlpha(heading?0.65f:1f);
+                return view;
+            }
+        };
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setOnItemSelectedListener(null);
+        spinner.setAdapter(adapter);
+        spinner.setSelection(selected);
+        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){
+                if(pos<0||pos>=options.size())return;
+                String key=options.get(pos)[0];
+                if(key!=null)prefs.edit().putString(KEY_DISPLAY_FONT,key).apply();
+                else {
+                    String active=prefs.getString(KEY_DISPLAY_FONT,DisplayFonts.DEFAULT);
+                    int current=0;
+                    for(int i=0;i<options.size();i++)if(active.equals(options.get(i)[0]))current=i;
+                    spinner.setSelection(current,false);
+                }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+        });
     }
 
     private void bindThemeSpinner() {
@@ -1093,6 +1184,17 @@ public final class MainActivity extends Activity {
         // actual Material Skin page is verified. No raw HTTP error is exposed.
         root.addView(browser, 0, new FrameLayout.LayoutParams(-1, -1));
         browser.setWebViewClient(new WebViewClient() {
+            // Serve only the packaged font files from the trusted Material
+            // origin. Do not enable file access, CORS or external networking.
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view,
+                    WebResourceRequest request) {
+                if (request.isForMainFrame() || !"GET".equals(request.getMethod())) return null;
+                return bundledFontResponse(trustedServer, request.getUrl().toString());
+            }
+            @SuppressWarnings("deprecation")
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+                return bundledFontResponse(trustedServer, url);
+            }
             // Material Skin is view-only. Never let its page navigate the main
             // frame to another origin, including via a JavaScript redirect.
             @Override public boolean shouldOverrideUrlLoading(WebView view,
@@ -1220,8 +1322,32 @@ public final class MainActivity extends Activity {
                 || path.endsWith("/np-only.html"));
     }
 
+    WebResourceResponse bundledFontResponse(String trustedServer, String url) {
+        if (!ServerAddress.isAllowedMaterialNavigation(trustedServer, url)) return null;
+        Uri uri = Uri.parse(url);
+        if (uri.getEncodedQuery() != null || uri.getEncodedFragment() != null) return null;
+        String requestPath = uri.getEncodedPath();
+        String path = DisplayFonts.assetForPath(requestPath);
+        boolean online = requestPath != null && requestPath.startsWith(DownloadedFontStore.URL_PREFIX);
+        if (path == null && !online) return null;
+        try {
+            if (online) {
+                java.io.InputStream data = new DownloadedFontStore(getFilesDir()).open(requestPath);
+                if (data == null) throw new java.io.IOException("Missing downloaded font");
+                return new WebResourceResponse(requestPath.endsWith(".woff2")?"font/woff2":"font/woff",null,data);
+            }
+            return new WebResourceResponse("font/ttf", null, getAssets().open(path));
+        } catch (java.io.IOException e) {
+            // A missing bundled file must not cause a network request.
+            return new WebResourceResponse("font/ttf", null, 404, "Not Found",
+                    java.util.Collections.emptyMap(), new java.io.ByteArrayInputStream(new byte[0]));
+        }
+    }
+
     private String displayOptionsScript() {
-        return NowPlayingDisplayOptions.script(
+        String key = prefs.getString(KEY_DISPLAY_FONT, DisplayFonts.DEFAULT);
+        String onlineCss = new DownloadedFontStore(getFilesDir()).css(key);
+        return NowPlayingDisplayOptions.scriptWithFontCss(
                 prefs.getInt(KEY_COLOR_USAGE, MaterialTheme.COLOR_COVER),
                 prefs.getBoolean(KEY_SHOW_PROGRESS, true),
                 prefs.getBoolean(KEY_SHOW_TECH_INFO, false),
@@ -1230,7 +1356,8 @@ public final class MainActivity extends Activity {
                 prefs.getBoolean(KEY_SHOW_PLAYER_NAME, false),
                 prefs.getBoolean(KEY_SHOW_TRACK_NUMBER, false),
                 prefs.getBoolean(KEY_SHOW_BACKGROUND_IMAGE, true),
-                prefs.getBoolean(KEY_SHOW_ARTIST_CONTEXT, true));
+                prefs.getBoolean(KEY_SHOW_ARTIST_CONTEXT, true),
+                key, onlineCss);
     }
 
     /**
@@ -1512,7 +1639,7 @@ public final class MainActivity extends Activity {
         old.destroy();
     }
 
-    private Button button(String text) {
+    Button button(String text) {
         Button button = new Button(this);
         button.setText(text);
         button.setTextSize(16);
@@ -1629,7 +1756,7 @@ public final class MainActivity extends Activity {
     }
 
     /** Outline focused text fields and spinners without replacing native controls. */
-    private FrameLayout framedControl(View control) {
+    FrameLayout framedControl(View control) {
         FrameLayout frame = new FrameLayout(this);
         frame.setBackground(focusBackground());
         frame.setPadding(dp(8), dp(3), dp(8), dp(3));
@@ -1639,7 +1766,7 @@ public final class MainActivity extends Activity {
         return frame;
     }
 
-    private StateListDrawable focusBackground() {
+    StateListDrawable focusBackground() {
         StateListDrawable background = new StateListDrawable();
         background.addState(new int[]{android.R.attr.state_activated},
                 buttonShape(blend(BG, ACCENT, 0.14f), ACCENT, 3));
@@ -1688,13 +1815,26 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private TextView label(String value, int size, int color, boolean bold) {
+    TextView label(String value, int size, int color, boolean bold) {
         TextView label = new TextView(this);
         label.setText(value);
         label.setTextColor(color);
         label.setTextSize(size);
         if (bold) label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return label;
+    }
+
+    int settingsBackgroundColor() { return BG; }
+    int settingsTextColor() { return TEXT; }
+    int settingsSecondaryColor() { return SUBTEXT; }
+    int settingsAccentColor() { return ACCENT; }
+
+    void styleSettingsCheckbox(CheckBox checkbox) {
+        checkbox.setTextColor(TEXT);
+        checkbox.setTextSize(17);
+        checkbox.setButtonTintList(ColorStateList.valueOf(ACCENT));
+        checkbox.setBackground(focusBackground());
+        checkbox.setPadding(dp(10), dp(8), dp(10), dp(8));
     }
 
     private CheckBox displayCheckbox(String text, boolean checked, String preferenceKey) {

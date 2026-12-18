@@ -210,7 +210,8 @@ class QuietHandler(SimpleHTTPRequestHandler):
 def production_scripts(directory):
     java = ROOT / "app/src/main/java/com/chrober/lmsmaterial/nowplaying/NowPlayingDisplayOptions.java"
     harness = ROOT / "tools/tests/PrintNowPlayingOptions.java"
-    subprocess.run(["javac", "-d", str(directory), str(java), str(harness)], check=True)
+    subprocess.run(["javac", "-d", str(directory), str(java),
+                    str(java.with_name("DisplayFonts.java")), str(harness)], check=True)
     return {
         flags: subprocess.check_output(
             ["java", "-cp", str(directory),
@@ -218,6 +219,54 @@ def production_scripts(directory):
              *[str(v).lower() for v in flags]], text=True)
         for flags in itertools.product((False, True), repeat=4)
     }
+
+
+def font_scripts(directory):
+    fonts = ROOT / "app/src/main/assets/fonts"
+    return {
+        family.name: subprocess.check_output(
+            ["java", "-cp", str(directory),
+             "com.chrober.lmsmaterial.nowplaying.PrintNowPlayingOptions",
+             "true", "true", "true", "false", family.name], text=True)
+        for family in sorted(fonts.iterdir()) if family.is_dir()
+    }
+
+
+FONT_MEASURE = r"""async (key) => {
+    const info = document.querySelector('#np-track-info');
+    const parts = [...info.querySelectorAll('p')];
+    const metrics = el => {
+        const c = getComputedStyle(el);
+        return {family:c.fontFamily, size:c.fontSize, weight:c.fontWeight,
+            lineHeight:c.lineHeight, letterSpacing:c.letterSpacing};
+    };
+    const faces = key ? await document.fonts.load('400 24px LyrionDisplay-'+key) : [];
+    return {parts:parts.map(metrics), tech:metrics(document.querySelector('.np-tech')),
+        time:metrics(document.querySelector('.np-pos')), loaded:faces.length>0&&faces.every(f=>f.status==='loaded'),
+        layout:document.querySelector('.np-cover').getBoundingClientRect().toJSON()};
+}"""
+
+
+def check_fonts(page, font_scripts_by_key, scripts, output, revision, size):
+    flags = (True, True, True, False)
+    payload = dict(script=scripts[flags], tech=True, texts=LONG, queueCount=8,
+                   hasTime=True, revision=revision, toolbar=False)
+    page.evaluate(APPLY, payload)
+    baseline = page.evaluate(FONT_MEASURE, None)
+    for key, script in font_scripts_by_key.items():
+        page.evaluate(APPLY, dict(payload, script=script))
+        current = page.evaluate(FONT_MEASURE, key)
+        assert current["loaded"], f"{key}: packaged font did not load"
+        assert len(current["parts"]) >= 3, "missing native track information"
+        for a, b in zip(current["parts"], baseline["parts"]):
+            assert f"LyrionDisplay-{key}" in a["family"], f"{key}: track font not applied"
+            assert {k:v for k,v in a.items() if k != "family"} == {
+                k:v for k,v in b.items() if k != "family"}, f"{key}: native text metrics changed"
+        for element in ("tech", "time", "layout"):
+            assert current[element] == baseline[element], f"{key}: unrelated {element} changed"
+        page.screenshot(path=str(output / f"font-{size[0]}x{size[1]}-{key}.png"))
+    page.evaluate(APPLY, payload)
+    assert page.evaluate(FONT_MEASURE, None) == baseline, "default font did not restore native typography"
 
 
 def close(a, b, tol=1.1):
@@ -291,6 +340,7 @@ def run(args):
     try:
         with tempfile.TemporaryDirectory() as classes, sync_playwright() as pw:
             scripts = production_scripts(Path(classes))
+            font_options = font_scripts(Path(classes))
             launch = {"headless": True}
             if args.chromium:
                 launch["executable_path"] = args.chromium
@@ -302,6 +352,14 @@ def run(args):
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.route("**/fixture.html", lambda route: route.fulfill(
                     status=200, content_type="text/html; charset=utf-8", body=FIXTURE_HTML))
+                def serve_font(route):
+                    suffix = route.request.url.split("/material/lyrion-display-fonts/", 1)[1]
+                    path = ROOT / "app/src/main/assets/fonts" / suffix
+                    if path.is_file() and path.suffix == ".ttf":
+                        route.fulfill(path=str(path), content_type="font/ttf")
+                    else:
+                        route.abort()
+                page.route("**/material/lyrion-display-fonts/**", serve_font)
                 page.goto(f"http://127.0.0.1:{server.server_port}/fixture.html")
                 page.evaluate(MOUNT, {"template": template, "method": method, "ratio": ratio, "revision": args.revision})
                 page.locator(".np-cover").wait_for(state="visible")
@@ -355,6 +413,11 @@ def run(args):
                         failures.append({"case": f"{width}x{height}-revision-{revision}",
                                          "error": "layout depends on reported revision",
                                          "expected": expected, "actual": actual})
+                if size in [(895, 518), (1920, 1080), (768, 1024)]:
+                    try:
+                        check_fonts(page, font_options, scripts, args.output, args.revision, size)
+                    except Exception as exc:
+                        failures.append({"case": f"{width}x{height}-fonts", "error": str(exc)})
                 if errors:
                     failures.append({"case": f"{width}x{height}-page-errors", "error": errors})
                 page.close()

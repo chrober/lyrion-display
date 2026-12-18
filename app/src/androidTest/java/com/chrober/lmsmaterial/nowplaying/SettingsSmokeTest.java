@@ -379,7 +379,7 @@ public final class SettingsSmokeTest {
             scenario.onActivity(activity -> {
                 View root = activity.findViewById(android.R.id.content);
                 String[] expected = {
-                        "APPEARANCE", "Theme", "Color", "Show background image",
+                        "APPEARANCE", "Theme", "Color", "Display font", "Show background image",
                         "DISPLAY", "Keep screen awake", "NOW PLAYING CONTENT",
                         "Show track number", "Show artist context",
                         "Show technical track information", "Show playback progress",
@@ -495,5 +495,441 @@ public final class SettingsSmokeTest {
                 assertTrue(((android.widget.CheckBox) findText(root, "Show date and time")).isChecked());
             });
         }
+    }
+    @Test public void bundledFontSelectionSurvivesRecreation() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                android.widget.Spinner font = activity.findViewById(android.R.id.content)
+                        .findViewWithTag("settings:display_font");
+                assertNotNull(font);
+                assertEquals(14, font.getCount());
+                assertEquals("Default (Material Skin)", font.getSelectedItem());
+                View manage=activity.findViewById(android.R.id.content)
+                        .findViewWithTag("settings:manage_online_fonts");
+                assertTrue(manage instanceof Button);
+                assertEquals("Manage online fonts…",((Button)manage).getText().toString());
+                for (int i=1;i<DisplayFonts.LABELS.length;i++)
+                    assertEquals(DisplayFonts.LABELS[i], font.getItemAtPosition(i));
+                font.setSelection(DisplayFonts.index("instrument-serif"));
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.recreate();
+            scenario.onActivity(activity -> {
+                android.widget.Spinner font = activity.findViewById(android.R.id.content)
+                        .findViewWithTag("settings:display_font");
+                assertEquals("Instrument Serif", font.getSelectedItem());
+                assertEquals("instrument-serif", activity.getSharedPreferences(
+                        "material_now_playing", Context.MODE_PRIVATE).getString("display_font", ""));
+                font.setSelection(0);
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> assertEquals("default", activity.getSharedPreferences(
+                    "material_now_playing", Context.MODE_PRIVATE).getString("display_font", "")));
+        }
+    }
+
+    @Test public void bundledFontsAreServedOnlyFromTheTrustedOriginAndCatalog() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                String origin = "http://127.0.0.1:9000";
+                for (int i = 1; i < DisplayFonts.KEYS.length; i++) {
+                    String path = DisplayFonts.REQUEST_PREFIX + DisplayFonts.KEYS[i] + "/regular.ttf";
+                    android.webkit.WebResourceResponse response = activity.bundledFontResponse(origin, origin + path);
+                    assertNotNull(path, response);
+                    assertEquals(200, response.getStatusCode());
+                    try (java.io.InputStream data = response.getData()) {
+                        assertEquals(0, data.read());
+                        assertEquals(1, data.read());
+                        assertEquals(0, data.read());
+                        assertEquals(0, data.read());
+                    } catch (java.io.IOException e) {
+                        throw new AssertionError(path, e);
+                    }
+                    assertNull(activity.bundledFontResponse(origin, "https://example.org" + path));
+                    assertNull(activity.bundledFontResponse(origin, origin + path + "?other=1"));
+                }
+                assertNull(activity.bundledFontResponse(origin, origin + DisplayFonts.REQUEST_PREFIX + "../other"));
+                assertNull(activity.bundledFontResponse(origin, origin + DisplayFonts.REQUEST_PREFIX + "arya/OFL.txt"));
+            });
+        }
+    }
+
+    @Test public void downloadedFontGroupIsSeparatedAndSelectionUsesStableKey() throws Exception {
+        Context context=ApplicationProvider.getApplicationContext();
+        java.io.File root=new java.io.File(context.getFilesDir(),"downloaded-fonts");
+        String[] ids={"test-font-z","test-font-a"};
+        String[] families={"ZZ Test Font","AA Test Font"};
+        DownloadedFontStore store=new DownloadedFontStore(context.getFilesDir());
+        try {
+            for(int i=0;i<ids.length;i++){
+                java.io.File dir=new java.io.File(root,ids[i]);
+                assertTrue(dir.mkdirs()||dir.isDirectory());
+                for(String name:new String[]{"0.woff","0.woff2","LICENSE"})
+                    try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(dir,name))){
+                        out.write(new byte[]{1,2,3});
+                    }
+                org.json.JSONObject face=new org.json.JSONObject().put("weight",400)
+                        .put("range","U+0000-00FF").put("woff","0.woff").put("woff2","0.woff2");
+                org.json.JSONObject font=new org.json.JSONObject().put("id",ids[i])
+                        .put("family",families[i]).put("version","5.0.0")
+                        .put("faces",new org.json.JSONArray().put(face));
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(dir,"font.json"))){
+                    out.write(font.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+            try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+                scenario.onActivity(activity->{
+                    android.widget.Spinner font=activity.findViewById(android.R.id.content)
+                            .findViewWithTag("settings:display_font");
+                    int builtIn=DisplayFonts.KEYS.length;
+                    assertEquals(builtIn+3,font.getCount());
+                    assertEquals("Default (Material Skin)",font.getItemAtPosition(0));
+                    assertEquals("Downloaded fonts",font.getItemAtPosition(builtIn));
+                    android.widget.ListAdapter adapter=(android.widget.ListAdapter)font.getAdapter();
+                    assertFalse(adapter.isEnabled(builtIn));
+                    assertTrue(adapter.isEnabled(builtIn+1));
+                    assertEquals("AA Test Font",font.getItemAtPosition(builtIn+1));
+                    assertEquals("ZZ Test Font",font.getItemAtPosition(builtIn+2));
+                    font.setSelection(builtIn+2);
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                scenario.recreate();
+                scenario.onActivity(activity->{
+                    android.widget.Spinner font=activity.findViewById(android.R.id.content)
+                            .findViewWithTag("settings:display_font");
+                    assertEquals("ZZ Test Font",font.getSelectedItem());
+                    assertEquals("online:test-font-z",activity.getSharedPreferences(
+                            "material_now_playing",Context.MODE_PRIVATE).getString("display_font",""));
+                });
+            }
+        }finally{
+            for(String id:ids)store.remove(id);
+            context.getSharedPreferences("material_now_playing",Context.MODE_PRIVATE)
+                    .edit().remove("display_font").commit();
+        }
+    }
+
+    @Test public void fontBrowserDpadEscapesAndRestoresSelection() throws Exception {
+        Context context=ApplicationProvider.getApplicationContext();
+        android.app.Instrumentation instrumentation=InstrumentationRegistry.getInstrumentation();
+        android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
+        android.content.SharedPreferences appPrefs=context.getSharedPreferences("material_now_playing",0);
+        boolean hadServer=appPrefs.contains("server"),hadPlayer=appPrefs.contains("player_id");
+        String previousServer=appPrefs.getString("server",null),previousPlayer=appPrefs.getString("player_id",null);
+        java.io.File cacheFile=new java.io.File(context.getFilesDir(),"fontsource-catalogue.json");
+        // Fresh local catalogue and disabled previews: no real provider requests.
+        byte[] previous=null;
+        if(cacheFile.exists())try(java.io.FileInputStream in=new java.io.FileInputStream(cacheFile)){
+            previous=FontsourceClient.read(in,FontsourceClient.MAX_JSON+4096);
+        }
+        java.io.File dir=java.io.File.createTempFile("navigation-fonts-","",context.getCacheDir());
+        assertTrue(dir.delete());assertTrue(dir.mkdir());
+        DownloadedFontStore store=new DownloadedFontStore(dir);
+        try{
+            prefs.edit().clear().commit();
+            // Avoid automatic discovery opening a separate asynchronous dialog
+            // on top of the keyboard during this interaction test.
+            appPrefs.edit().putString("server","127.0.0.1:1").remove("player_id").commit();
+            FontsourceConsent consent=new FontsourceConsent(context);
+            consent.setEnabled(true);
+            org.json.JSONArray fonts=new org.json.JSONArray();
+            for(int i=0;i<80;i++){
+                String id=String.format(java.util.Locale.ROOT,"navigation-font-%02d",i);
+                String family=String.format(java.util.Locale.ROOT,"Navigation Font %02d",i);
+                fonts.put(new org.json.JSONObject().put("id",id).put("family",family)
+                        .put("type","google").put("category","serif"));
+                if(i<3){
+                    java.io.File fontDir=new java.io.File(new java.io.File(dir,"downloaded-fonts"),id);
+                    assertTrue(fontDir.mkdirs());
+                    for(String name:new String[]{"0.woff","0.woff2","LICENSE"})
+                        try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(fontDir,name))){
+                            out.write(new byte[]{1,2,3});
+                        }
+                    org.json.JSONObject face=new org.json.JSONObject().put("weight",400)
+                            .put("range","U+0000-00FF").put("woff","0.woff").put("woff2","0.woff2");
+                    org.json.JSONObject font=new org.json.JSONObject().put("id",id)
+                            .put("family",family).put("version","5.0.0")
+                            .put("faces",new org.json.JSONArray().put(face));
+                    try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(fontDir,"font.json"))){
+                        out.write(font.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                }
+            }
+            new FontCatalogueCache(context.getFilesDir()).refresh((u,t,l)->
+                    new FontsourceClient.Response(200,"navigation-test",
+                            fonts.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                    true,System.currentTimeMillis());
+            instrumentation.setInTouchMode(false);
+            try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+                OnlineFontBrowser[] browser=new OnlineFontBrowser[1];
+                scenario.onActivity(activity->{
+                    browser[0]=new OnlineFontBrowser(activity,store,new OnlineFontBrowser.SessionOptions(),new OnlineFontBrowser.Listener(){
+                        @Override public void removed(java.util.List<String> keys){}
+                        @Override public void closed(){}
+                    });
+                    browser[0].show();
+                });
+                OnlineFontBrowser b=browser[0];
+                android.app.AlertDialog dialog=fontBrowserField(b,"dialog",android.app.AlertDialog.class);
+                android.widget.ListView list=fontBrowserField(b,"list",android.widget.ListView.class);
+                Button jump=fontBrowserField(b,"jumpTo",Button.class);
+                View category=fontBrowserField(b,"category",View.class);
+                Button installed=fontBrowserField(b,"installedTab",Button.class);
+                Button browse=fontBrowserField(b,"browseTab",Button.class);
+                Button selectAll=fontBrowserField(b,"selectAll",Button.class);
+                Button remove=fontBrowserField(b,"removeSelected",Button.class);
+                android.widget.CheckBox previews=fontBrowserField(b,"showPreviews",android.widget.CheckBox.class);
+                EditText search=fontBrowserField(b,"search",EditText.class);
+                try{
+                    scenario.onActivity(a->{
+                        assertEquals("Font search window must permit IME",0,
+                                dialog.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+                        assertTrue("Search must remain a text editor",search.onCheckIsTextEditor());
+                        assertEquals(a.settingsTextColor(),previews.getCurrentTextColor());
+                        assertEquals(a.settingsTextColor(),search.getCurrentTextColor());
+                        assertTrue(jump.getBackground() instanceof android.graphics.drawable.StateListDrawable);
+                        assertTrue(previews.getBackground() instanceof android.graphics.drawable.StateListDrawable);
+                    });
+                    boolean[] ready={false};
+                    for(int i=0;i<100&&!ready[0];i++){
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->ready[0]=list.getCount()==80&&jump.isEnabled());
+                        if(!ready[0])android.os.SystemClock.sleep(50);
+                    }
+                    assertTrue("Fixture catalogue did not load",ready[0]);
+                    scenario.onActivity(a->{
+                        assertTrue(browse.isSelected());assertFalse(installed.isSelected());
+                        int height=Math.round(520*a.getResources().getDisplayMetrics().density);
+                        dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,height);
+                        assertTrue(list.requestFocus());list.setSelection(0);
+                    });
+                    instrumentation.waitForIdleSync();
+                    for(int i=0;i<15;i++){
+                        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->{
+                            View row=list.getSelectedView();assertNotNull(row);
+                            android.graphics.Rect visibleRow=new android.graphics.Rect();
+                            assertTrue("Selected row must be visible",row.getGlobalVisibleRect(visibleRow));
+                            android.graphics.Rect visibleList=new android.graphics.Rect();
+                            list.getGlobalVisibleRect(visibleList);
+                            int[] rowXY=new int[2];row.getLocationOnScreen(rowXY);
+                            int[] listXY=new int[2];list.getLocationOnScreen(listXY);
+                            assertEquals("Selected row must be fully visible: rowY="+rowXY[1]
+                                    +" rowRect="+visibleRow+" listY="+listXY[1]
+                                    +" listHeight="+list.getHeight()+" listRect="+visibleList,
+                                    row.getHeight(),visibleRow.height());
+                            // Assert the actual highlighted selector, not only
+                            // getSelectedView(): these can diverge on a D-pad key-up.
+                            android.graphics.Rect highlight=list.getSelector().getBounds();
+                            assertFalse("Selector must have visible bounds",highlight.isEmpty());
+                            assertTrue("Selector must be aligned with selected row: "+highlight
+                                    +" rowTop="+row.getTop()+" rowBottom="+row.getBottom(),
+                                    highlight.centerY()>=row.getTop() && highlight.centerY()<row.getBottom());
+                            assertTrue("Selector must be inside list viewport: "+highlight,
+                                    highlight.top>=0 && highlight.bottom<=list.getHeight());
+                        });
+                    }
+                    // Also exercise accelerated repeats and release, rather
+                    // than treating a long press as many isolated key taps.
+                    long down=android.os.SystemClock.uptimeMillis();
+                    int[] beforeRepeat={0};
+                    scenario.onActivity(a->{
+                        beforeRepeat[0]=list.getSelectedItemPosition();
+                        dialog.dispatchKeyEvent(new android.view.KeyEvent(down,down,
+                                android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_DOWN,0));
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        dialog.dispatchKeyEvent(new android.view.KeyEvent(down,down+1600,
+                                android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_DOWN,3));
+                        dialog.dispatchKeyEvent(new android.view.KeyEvent(down,down+1650,
+                                android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_DPAD_DOWN,0));
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertTrue("Held D-pad must accelerate",list.getSelectedItemPosition()>=beforeRepeat[0]+10);
+                        View row=list.getSelectedView();assertNotNull(row);
+                        android.graphics.Rect visibleRow=new android.graphics.Rect();
+                        assertTrue(row.getGlobalVisibleRect(visibleRow));
+                        assertEquals("Selected row stays fully visible after release",row.getHeight(),visibleRow.height());
+                        android.graphics.Rect highlight=list.getSelector().getBounds();
+                        assertFalse(highlight.isEmpty());
+                        assertTrue("Highlight stays on selected row after release",
+                                highlight.centerY()>=row.getTop()&&highlight.centerY()<row.getBottom());
+                    });
+                    scenario.onActivity(a->{
+                        dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT);
+                        assertTrue(list.requestFocus());
+                        list.setSelectionFromTop(35,0);
+                    });
+                    instrumentation.waitForIdleSync();
+                    int[] top={0};
+                    scenario.onActivity(a->{
+                        assertEquals(35,list.getSelectedItemPosition());
+                        assertNotNull(list.getSelectedView());
+                        top[0]=list.getSelectedView().getTop();
+                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_LEFT);
+                        assertTrue("Left must focus Jump to directly",jump.hasFocus());
+                        assertTrue(list.requestFocus());
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertEquals(35,list.getSelectedItemPosition());
+                        assertEquals(top[0],list.getSelectedView().getTop());
+                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+                        assertTrue("Right must focus category directly",category.hasFocus());
+                        assertTrue(list.requestFocus());
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertEquals(35,list.getSelectedItemPosition());
+                        assertEquals(top[0],list.getSelectedView().getTop());
+                        installed.performClick();
+                        assertTrue(installed.isSelected());assertFalse(browse.isSelected());
+                        assertEquals(3,list.getCount());
+                        assertTrue(list.requestFocus());
+                        list.setSelection(1);
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_LEFT);
+                        assertTrue(selectAll.hasFocus());
+                        assertTrue(list.requestFocus());
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertEquals(1,list.getSelectedItemPosition());
+                        assertFalse(remove.isEnabled());
+                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+                        assertTrue("Disabled Remove selected falls back to Select all",selectAll.hasFocus());
+                        selectAll.performClick();
+                        assertTrue(remove.isEnabled());
+                        assertTrue(list.requestFocus());
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+                        assertTrue("Right must focus enabled Remove selected",remove.hasFocus());
+                        assertTrue("Search can be focused",search.requestFocus());
+                    });
+                    instrumentation.waitForIdleSync();
+                    // A remote center press must be able to open a live text
+                    // input session, even though the window started without IME.
+                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+                    boolean[] inputActive={false};
+                    for(int i=0;i<100&&!inputActive[0];i++){
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->{
+                            android.view.inputmethod.InputMethodManager ime=
+                                    (android.view.inputmethod.InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE);
+                            inputActive[0]=ime!=null&&ime.isActive(search);
+                        });
+                        if(!inputActive[0])android.os.SystemClock.sleep(50);
+                    }
+                    assertTrue("Search must establish an IME input connection",inputActive[0]);
+                    if(android.os.Build.VERSION.SDK_INT>=30){
+                        boolean[] keyboardVisible={false};
+                        for(int i=0;i<100&&!keyboardVisible[0];i++){
+                            instrumentation.waitForIdleSync();
+                            scenario.onActivity(a->{
+                                android.view.WindowInsets insets=dialog.getWindow().getDecorView().getRootWindowInsets();
+                                keyboardVisible[0]=insets!=null&&insets.isVisible(android.view.WindowInsets.Type.ime());
+                            });
+                            if(!keyboardVisible[0])android.os.SystemClock.sleep(50);
+                        }
+                        assertTrue("D-pad center must display the soft keyboard",keyboardVisible[0]);
+                    }
+                    instrumentation.sendStringSync("music");
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->assertEquals("music",search.getText().toString()));
+                    if(android.os.Build.VERSION.SDK_INT>=30){
+                        scenario.onActivity(a->{
+                            android.view.inputmethod.InputMethodManager ime=
+                                    (android.view.inputmethod.InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE);
+                            ime.hideSoftInputFromWindow(search.getWindowToken(),0);
+                        });
+                        boolean[] hidden={false};
+                        for(int i=0;i<100&&!hidden[0];i++){
+                            instrumentation.waitForIdleSync();
+                            scenario.onActivity(a->{
+                                android.view.WindowInsets insets=dialog.getWindow().getDecorView().getRootWindowInsets();
+                                hidden[0]=insets!=null&&!insets.isVisible(android.view.WindowInsets.Type.ime());
+                            });
+                            if(!hidden[0])android.os.SystemClock.sleep(50);
+                        }
+                        assertTrue("Keyboard must close before touch test",hidden[0]);
+                        instrumentation.setInTouchMode(true);
+                        scenario.onActivity(a->search.performClick());
+                        boolean[] shown={false};
+                        for(int i=0;i<100&&!shown[0];i++){
+                            instrumentation.waitForIdleSync();
+                            scenario.onActivity(a->{
+                                android.view.WindowInsets insets=dialog.getWindow().getDecorView().getRootWindowInsets();
+                                shown[0]=insets!=null&&insets.isVisible(android.view.WindowInsets.Type.ime());
+                            });
+                            if(!shown[0])android.os.SystemClock.sleep(50);
+                        }
+                        assertTrue("Touch must display the soft keyboard",shown[0]);
+                    }
+                }finally{scenario.onActivity(a->dialog.dismiss());}
+            }
+        }finally{
+            prefs.edit().clear().commit();
+            android.content.SharedPreferences.Editor restore=appPrefs.edit();
+            if(hadServer)restore.putString("server",previousServer);else restore.remove("server");
+            if(hadPlayer)restore.putString("player_id",previousPlayer);else restore.remove("player_id");
+            restore.commit();
+            if(previous==null)cacheFile.delete();
+            else try(java.io.FileOutputStream out=new java.io.FileOutputStream(cacheFile)){out.write(previous);}
+            for(int i=0;i<3;i++)store.remove(String.format(java.util.Locale.ROOT,"navigation-font-%02d",i));
+            new java.io.File(dir,"downloaded-fonts").delete();
+            dir.delete();
+        }
+    }
+
+    @Test public void fontBrowserPreferencesSurviveRecreationButNotNewActivitySession() throws Exception {
+        java.lang.reflect.Field field=MainActivity.class.getDeclaredField("fontBrowserSession");
+        field.setAccessible(true);
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            scenario.onActivity(activity->{
+                OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
+                assertFalse(options.showPreviews);
+                assertEquals("all",options.category);
+                options.showPreviews=true;
+                options.setCategory("serif");
+            });
+            scenario.recreate();
+            scenario.onActivity(activity->{
+                OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
+                assertTrue(options.showPreviews);
+                assertEquals("serif",options.category);
+            });
+        }
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            scenario.onActivity(activity->{
+                OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
+                assertFalse(options.showPreviews);
+                assertEquals("all",options.category);
+            });
+        }
+    }
+
+    private static OnlineFontBrowser.SessionOptions fontSession(java.lang.reflect.Field field,MainActivity activity){
+        try{return (OnlineFontBrowser.SessionOptions)field.get(activity);}
+        catch(IllegalAccessException e){throw new AssertionError(e);}
+    }
+
+    private static <T> T fontBrowserField(OnlineFontBrowser browser,String name,Class<T> type)
+            throws ReflectiveOperationException {
+        java.lang.reflect.Field field=OnlineFontBrowser.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return type.cast(field.get(browser));
+    }
+
+    private static void fontBrowserKey(android.app.AlertDialog dialog,int key){
+        assertTrue(dialog.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,key)));
+        dialog.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,key));
     }
 }
