@@ -722,7 +722,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private <T> ArrayAdapter<T> themedSpinnerAdapter(List<T> items) {
+    <T> ArrayAdapter<T> themedSpinnerAdapter(List<T> items) {
         ArrayAdapter<T> adapter = new ArrayAdapter<T>(this,
                 android.R.layout.simple_spinner_item, items) {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
@@ -1639,7 +1639,7 @@ public final class MainActivity extends Activity {
         old.destroy();
     }
 
-    private Button button(String text) {
+    Button button(String text) {
         Button button = new Button(this);
         button.setText(text);
         button.setTextSize(16);
@@ -1756,7 +1756,7 @@ public final class MainActivity extends Activity {
     }
 
     /** Outline focused text fields and spinners without replacing native controls. */
-    private FrameLayout framedControl(View control) {
+    FrameLayout framedControl(View control) {
         FrameLayout frame = new FrameLayout(this);
         frame.setBackground(focusBackground());
         frame.setPadding(dp(8), dp(3), dp(8), dp(3));
@@ -1766,7 +1766,7 @@ public final class MainActivity extends Activity {
         return frame;
     }
 
-    private StateListDrawable focusBackground() {
+    StateListDrawable focusBackground() {
         StateListDrawable background = new StateListDrawable();
         background.addState(new int[]{android.R.attr.state_activated},
                 buttonShape(blend(BG, ACCENT, 0.14f), ACCENT, 3));
@@ -1815,13 +1815,26 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private TextView label(String value, int size, int color, boolean bold) {
+    TextView label(String value, int size, int color, boolean bold) {
         TextView label = new TextView(this);
         label.setText(value);
         label.setTextColor(color);
         label.setTextSize(size);
         if (bold) label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return label;
+    }
+
+    int settingsBackgroundColor() { return BG; }
+    int settingsTextColor() { return TEXT; }
+    int settingsSecondaryColor() { return SUBTEXT; }
+    int settingsAccentColor() { return ACCENT; }
+
+    void styleSettingsCheckbox(CheckBox checkbox) {
+        checkbox.setTextColor(TEXT);
+        checkbox.setTextSize(17);
+        checkbox.setButtonTintList(ColorStateList.valueOf(ACCENT));
+        checkbox.setBackground(focusBackground());
+        checkbox.setPadding(dp(10), dp(8), dp(10), dp(8));
     }
 
     private CheckBox displayCheckbox(String text, boolean checked, String preferenceKey) {
