@@ -55,6 +55,7 @@ final class OnlineFontBrowser {
     private volatile boolean closed;
     private boolean scrolling;
     private int navigationKey=KeyEvent.KEYCODE_UNKNOWN;
+    private int consumedNavigationKey=KeyEvent.KEYCODE_UNKNOWN;
     private android.widget.Button jumpTo;
     private LinearLayout browseControls;
     private String returnFontId;
@@ -207,6 +208,12 @@ final class OnlineFontBrowser {
             // tall child and then clip it. A window-owned root receives the
             // real available height, so the weighted list is its true viewport.
             dialog.getWindow().setContentView(root);
+            // AlertDialog inspected an empty view before show() and may have
+            // marked its window as not accepting an IME. The real content
+            // includes an EditText, so allow the soft keyboard explicitly.
+            dialog.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                    | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(activity.settingsBackgroundColor()));
             dialog.getWindow().setLayout(-1,-1);
         }
@@ -217,7 +224,7 @@ final class OnlineFontBrowser {
         // never claims media or directional keys outside that list.
         dialog.setOnKeyListener((d,key,event)->list.hasFocus()&&handleListKey(key,event));
         list.setOnFocusChangeListener((v,focused)->{
-            if(!focused){navigationKey=KeyEvent.KEYCODE_UNKNOWN;schedulePreviews();}
+            if(!focused){navigationKey=KeyEvent.KEYCODE_UNKNOWN;consumedNavigationKey=KeyEvent.KEYCODE_UNKNOWN;schedulePreviews();}
         });
         dialog.setOnDismissListener(d -> {
             closed=true;previewHandler.removeCallbacks(previewTask);
@@ -554,7 +561,7 @@ final class OnlineFontBrowser {
         updateTabs();
         returnFontId=null;
         marked.clear();previewHandler.removeCallbacks(previewTask);
-        navigationKey=KeyEvent.KEYCODE_UNKNOWN;
+        navigationKey=KeyEvent.KEYCODE_UNKNOWN;consumedNavigationKey=KeyEvent.KEYCODE_UNKNOWN;
         browseControls.setVisibility(installedMode?View.GONE:View.VISIBLE);
         showPreviews.setVisibility(installedMode?View.GONE:View.VISIBLE);
         installedControls.setVisibility(installedMode?View.VISIBLE:View.GONE);
@@ -697,8 +704,10 @@ final class OnlineFontBrowser {
         if(!vertical&&!page)return false;
         if(event.getAction()==KeyEvent.ACTION_UP){
             if(navigationKey==key)navigationKey=KeyEvent.KEYCODE_UNKNOWN;
+            boolean consumed=consumedNavigationKey==key;
+            if(consumed)consumedNavigationKey=KeyEvent.KEYCODE_UNKNOWN;
             schedulePreviews();
-            return page;
+            return page||consumed;
         }
         if(event.getAction()!=KeyEvent.ACTION_DOWN)return false;
         navigationKey=key;
@@ -709,8 +718,10 @@ final class OnlineFontBrowser {
         int current=list.getSelectedItemPosition();
         if(current<0)current=list.getFirstVisiblePosition();
         // At the ends, leave native focus traversal to reach the controls.
-        if(vertical && ((direction<0&&current<=0)||(direction>0&&current>=visible.size()-1)))
+        if(vertical && ((direction<0&&current<=0)||(direction>0&&current>=visible.size()-1))){
+            consumedNavigationKey=KeyEvent.KEYCODE_UNKNOWN;
             return false;
+        }
         int step=page?FontListNavigation.pageStep(list.getLastVisiblePosition()-list.getFirstVisiblePosition()+1)
                 :FontListNavigation.repeatStep(event.getEventTime()-event.getDownTime());
         int target=FontListNavigation.target(current,direction*step,visible.size());
@@ -718,6 +729,9 @@ final class OnlineFontBrowser {
         int rowHeight=selected==null?dp(72):selected.getHeight();
         int top=Math.max(list.getPaddingTop(),(list.getHeight()-rowHeight)/2);
         list.setSelectionFromTop(target,top);
+        // The matching key-up must not also be dispatched to ListView: it
+        // otherwise updates its selector separately from our selected row.
+        consumedNavigationKey=key;
         return true;
     }
 
