@@ -8,8 +8,8 @@ import java.util.Arrays;
 
 /** One static Latin TTF for native list previews; never an installed display font. */
 final class FontPreviewCache {
-    static final long MAX_BYTES = 8L * 1024 * 1024;
-    static final int MAX_FILES = 48;
+    static final long MAX_BYTES = 16L * 1024 * 1024;
+    static final int MAX_FILES = 128;
     static final long FRESH_MS = 24L * 60 * 60 * 1000;
     static final int MAX_PREVIEW_BYTES = 512 * 1024;
     private final File root;
