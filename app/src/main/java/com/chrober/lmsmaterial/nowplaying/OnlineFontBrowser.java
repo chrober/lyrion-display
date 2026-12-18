@@ -257,6 +257,25 @@ final class OnlineFontBrowser {
             }
             @Override public void onNothingSelected(AdapterView<?> p){}
         });
+        list.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
+                // ListView may consider a partially clipped row selected when
+                // an ancestor clips its viewport. Correct against screen bounds.
+                list.post(() -> {
+                    if(closed || position!=list.getSelectedItemPosition())return;
+                    View row=list.getSelectedView();
+                    android.graphics.Rect bounds=new android.graphics.Rect();
+                    if(row==null || !list.getGlobalVisibleRect(bounds))return;
+                    bounds.top+=list.getPaddingTop();
+                    bounds.bottom-=list.getPaddingBottom();
+                    int[] loc=new int[2];row.getLocationOnScreen(loc);
+                    int top=loc[1],bottom=top+row.getHeight();
+                    int delta=top<bounds.top?top-bounds.top:Math.max(0,bottom-bounds.bottom);
+                    if(delta!=0)list.scrollListBy(delta);
+                });
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+        });
         list.setOnItemClickListener((p,v,pos,id) -> {
             if(busy||pos<0||pos>=visible.size())return;
             Entry e=visible.get(pos);
