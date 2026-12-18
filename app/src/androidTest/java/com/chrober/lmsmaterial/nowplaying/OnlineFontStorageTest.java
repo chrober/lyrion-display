@@ -130,6 +130,40 @@ public final class OnlineFontStorageTest {
         }finally{clean(dir);}
     }
 
+    @Test public void slowPreviewDownloadDoesNotBlockCachedPreview() throws Exception {
+        File dir=directory();
+        java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
+        try{
+            byte[] ttf;
+            try(java.io.InputStream input=ApplicationProvider.getApplicationContext().getAssets()
+                    .open("fonts/arya/regular.ttf")){
+                ttf=FontsourceClient.read(input,FontPreviewCache.MAX_PREVIEW_BYTES);
+            }
+            String url="https://cdn.jsdelivr.net/fontsource/fonts/arya@5.0.0/latin-400-normal.ttf";
+            DownloadedFontStore.Face face=new DownloadedFontStore.Face(400,"latin","U+0000-00FF","","",url);
+            DownloadedFontStore.Plan cached=new DownloadedFontStore.Plan("arya","Arya","5.0.0",
+                    java.util.Collections.singletonList(face));
+            DownloadedFontStore.Plan slow=new DownloadedFontStore.Plan("slow","Slow","5.0.0",
+                    java.util.Collections.singletonList(face));
+            FontPreviewCache cache=new FontPreviewCache(dir);
+            assertNotNull(cache.get(cached,(u,e,l)->new FontsourceClient.Response(200,null,ttf)));
+            java.util.concurrent.Future<?> pending=pool.submit(()->{
+                try {cache.get(slow,(u,e,l)->{
+                    started.countDown();
+                    try {if(!release.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("timeout");}
+                    catch(InterruptedException ex){Thread.currentThread().interrupt();throw new IOException(ex);}
+                    return new FontsourceClient.Response(200,null,ttf);
+                });}catch(Exception e){throw new RuntimeException(e);}
+            });
+            assertTrue(started.await(5,java.util.concurrent.TimeUnit.SECONDS));
+            java.util.concurrent.Future<android.graphics.Typeface> fresh=pool.submit(()->cache.getFresh("arya",System.currentTimeMillis()));
+            assertNotNull(fresh.get(2,java.util.concurrent.TimeUnit.SECONDS));
+            release.countDown();pending.get(5,java.util.concurrent.TimeUnit.SECONDS);
+        }finally{release.countDown();pool.shutdownNow();clean(dir);}
+    }
+
     @Test public void consentDefaultsOffPersistsAndInvalidatesPreviousSessions() throws Exception {
         android.content.Context context=ApplicationProvider.getApplicationContext();
         android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
