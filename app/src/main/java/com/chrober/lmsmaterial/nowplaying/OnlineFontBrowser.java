@@ -704,17 +704,20 @@ final class OnlineFontBrowser {
         navigationKey=key;
         previewHandler.removeCallbacks(previewTask);
         if(visible.isEmpty())return page;
-        // Native single-step navigation retains normal focus traversal
-        // at the top/bottom and checkbox behavior in Installed.
-        if(vertical&&(event.getRepeatCount()==0||event.getEventTime()-event.getDownTime()<500))
-            return false;
         int direction=(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_MEDIA_REWIND
                 ||key==KeyEvent.KEYCODE_PAGE_UP)?-1:1;
         int current=list.getSelectedItemPosition();
         if(current<0)current=list.getFirstVisiblePosition();
+        // At the ends, leave native focus traversal to reach the controls.
+        if(vertical && ((direction<0&&current<=0)||(direction>0&&current>=visible.size()-1)))
+            return false;
         int step=page?FontListNavigation.pageStep(list.getLastVisiblePosition()-list.getFirstVisiblePosition()+1)
                 :FontListNavigation.repeatStep(event.getEventTime()-event.getDownTime());
-        moveTo(FontListNavigation.target(current,direction*step,visible.size()));
+        int target=FontListNavigation.target(current,direction*step,visible.size());
+        View selected=list.getSelectedView();
+        int rowHeight=selected==null?dp(72):selected.getHeight();
+        int top=Math.max(list.getPaddingTop(),(list.getHeight()-rowHeight)/2);
+        list.setSelectionFromTop(target,top);
         return true;
     }
 
