@@ -676,6 +676,9 @@ public final class SettingsSmokeTest {
                 EditText search=fontBrowserField(b,"search",EditText.class);
                 try{
                     scenario.onActivity(a->{
+                        assertEquals("Font search window must permit IME",0,
+                                dialog.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+                        assertTrue("Search must remain a text editor",search.onCheckIsTextEditor());
                         assertEquals(a.settingsTextColor(),previews.getCurrentTextColor());
                         assertEquals(a.settingsTextColor(),search.getCurrentTextColor());
                         assertTrue(jump.getBackground() instanceof android.graphics.drawable.StateListDrawable);
@@ -710,6 +713,15 @@ public final class SettingsSmokeTest {
                                     +" rowRect="+visibleRow+" listY="+listXY[1]
                                     +" listHeight="+list.getHeight()+" listRect="+visibleList,
                                     row.getHeight(),visibleRow.height());
+                            // Assert the actual highlighted selector, not only
+                            // getSelectedView(): these can diverge on a D-pad key-up.
+                            android.graphics.Rect highlight=list.getSelector().getBounds();
+                            assertFalse("Selector must have visible bounds",highlight.isEmpty());
+                            assertTrue("Selector must be aligned with selected row: "+highlight
+                                    +" rowTop="+row.getTop()+" rowBottom="+row.getBottom(),
+                                    highlight.centerY()>=row.getTop() && highlight.centerY()<row.getBottom());
+                            assertTrue("Selector must be inside list viewport: "+highlight,
+                                    highlight.top>=0 && highlight.bottom<=list.getHeight());
                         });
                     }
                     scenario.onActivity(a->{
@@ -766,7 +778,26 @@ public final class SettingsSmokeTest {
                     scenario.onActivity(a->{
                         fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
                         assertTrue("Right must focus enabled Remove selected",remove.hasFocus());
+                        assertTrue("Search can be focused",search.requestFocus());
                     });
+                    instrumentation.waitForIdleSync();
+                    // A remote center press must be able to open a live text
+                    // input session, even though the window started without IME.
+                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+                    boolean[] inputActive={false};
+                    for(int i=0;i<100&&!inputActive[0];i++){
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->{
+                            android.view.inputmethod.InputMethodManager ime=
+                                    (android.view.inputmethod.InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE);
+                            inputActive[0]=ime!=null&&ime.isActive(search);
+                        });
+                        if(!inputActive[0])android.os.SystemClock.sleep(50);
+                    }
+                    assertTrue("Search must establish an IME input connection",inputActive[0]);
+                    instrumentation.sendStringSync("music");
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->assertEquals("music",search.getText().toString()));
                 }finally{scenario.onActivity(a->dialog.dismiss());}
             }
         }finally{
