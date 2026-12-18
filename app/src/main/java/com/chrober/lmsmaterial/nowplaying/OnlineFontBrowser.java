@@ -190,9 +190,11 @@ final class OnlineFontBrowser {
             if(clipped<=1)return;
             android.view.ViewGroup.LayoutParams headerParams=headerScroll.getLayoutParams();
             int headerHeight=headerScroll.getHeight();
-            int reduction=Math.min(clipped,Math.max(0,headerHeight-dp(48)));
-            if(reduction>0){
-                headerParams.height=headerHeight-reduction;
+            int requestedHeight=headerParams.height>=0
+                    ?Math.min(headerHeight,headerParams.height):headerHeight;
+            int targetHeader=Math.max(dp(48),requestedHeight-clipped);
+            if(targetHeader<requestedHeight){
+                headerParams.height=targetHeader;
                 headerScroll.setLayoutParams(headerParams);
                 return;
             }
