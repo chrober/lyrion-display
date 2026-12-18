@@ -122,6 +122,10 @@ public final class OnlineFontStorageTest {
                 throw new IOException("Cached preview must not download again");
             }));
             assertEquals(1,requests.get());
+            assertNotNull(new FontPreviewCache(dir).getFresh("arya",System.currentTimeMillis()));
+            assertNull(cache.getFresh("ary",System.currentTimeMillis()));
+            assertNull(cache.getFresh("../arya",System.currentTimeMillis()));
+            assertNull(cache.getFresh("arya",System.currentTimeMillis()+FontPreviewCache.FRESH_MS+1000));
             assertTrue(new DownloadedFontStore(dir).installed().isEmpty());
         }finally{clean(dir);}
     }
