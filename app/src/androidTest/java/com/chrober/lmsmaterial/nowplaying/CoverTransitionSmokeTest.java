@@ -1046,15 +1046,16 @@ public final class CoverTransitionSmokeTest {
                         + "var old=document.querySelector('[data-lyrion-visual-overlay=text] .np-title');"
                         + "var live=document.querySelector('#np-track-info .np-title');"
                         + "if(!old||!live.hasAttribute('data-lyrion-text-fade'))return;"
-                        + "obs.disconnect();setTimeout(function(){var first=parseFloat(getComputedStyle(old).opacity);"
+                        + "obs.disconnect();var first=parseFloat(getComputedStyle(old).opacity);"
                         + "setTimeout(function(){window.opacityTrace={first:first,second:parseFloat(getComputedStyle(old).opacity),"
-                        + "priority:old.style.getPropertyPriority('opacity')};},250);},150);"
+                        + "priority:old.style.getPropertyPriority('opacity')};},450);"
                         + "});obs.observe(document.getElementById('app'),{subtree:true,attributes:true,"
                         + "attributeFilter:['data-lyrion-text-fade']});"
                         + "document.querySelector('#np-track-info .np-title').textContent='Changed track';return true;})()");
                 f.await("!!window.opacityTrace","true");
                 assertEquals("Snapshot opacity must not override animation ("+mode+")","\"\"",f.eval("window.opacityTrace.priority"));
-                assertEquals("Outgoing text must fade ("+mode+")","true",f.eval("window.opacityTrace.second<window.opacityTrace.first-0.02"));
+                String trace=f.eval("JSON.stringify(window.opacityTrace)");
+                assertEquals("Outgoing text must fade ("+mode+"): "+trace,"true",f.eval("window.opacityTrace.second<window.opacityTrace.first-0.02"));
                 f.await("!!document.querySelector('[data-lyrion-effect],[data-lyrion-visual-overlay]')","false");
             }
         }
