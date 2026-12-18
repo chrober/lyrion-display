@@ -730,6 +730,34 @@ public final class SettingsSmokeTest {
                                     highlight.top>=0 && highlight.bottom<=list.getHeight());
                         });
                     }
+                    // Also exercise accelerated repeats and release, rather
+                    // than treating a long press as many isolated key taps.
+                    long down=android.os.SystemClock.uptimeMillis();
+                    int[] beforeRepeat={0};
+                    scenario.onActivity(a->{
+                        beforeRepeat[0]=list.getSelectedItemPosition();
+                        dialog.dispatchKeyEvent(new android.view.KeyEvent(down,down,
+                                android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_DOWN,0));
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        dialog.dispatchKeyEvent(new android.view.KeyEvent(down,down+1600,
+                                android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_DOWN,3));
+                        dialog.dispatchKeyEvent(new android.view.KeyEvent(down,down+1650,
+                                android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_DPAD_DOWN,0));
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertTrue("Held D-pad must accelerate",list.getSelectedItemPosition()>=beforeRepeat[0]+10);
+                        View row=list.getSelectedView();assertNotNull(row);
+                        android.graphics.Rect visibleRow=new android.graphics.Rect();
+                        assertTrue(row.getGlobalVisibleRect(visibleRow));
+                        assertEquals("Selected row stays fully visible after release",row.getHeight(),visibleRow.height());
+                        android.graphics.Rect highlight=list.getSelector().getBounds();
+                        assertFalse(highlight.isEmpty());
+                        assertTrue("Highlight stays on selected row after release",
+                                highlight.centerY()>=row.getTop()&&highlight.centerY()<row.getBottom());
+                    });
                     scenario.onActivity(a->{
                         dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                                 android.view.ViewGroup.LayoutParams.MATCH_PARENT);
