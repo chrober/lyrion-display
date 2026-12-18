@@ -702,7 +702,14 @@ public final class SettingsSmokeTest {
                             View row=list.getSelectedView();assertNotNull(row);
                             android.graphics.Rect visibleRow=new android.graphics.Rect();
                             assertTrue("Selected row must be visible",row.getGlobalVisibleRect(visibleRow));
-                            assertEquals("Selected row must be fully visible",row.getHeight(),visibleRow.height());
+                            android.graphics.Rect visibleList=new android.graphics.Rect();
+                            list.getGlobalVisibleRect(visibleList);
+                            int[] rowXY=new int[2];row.getLocationOnScreen(rowXY);
+                            int[] listXY=new int[2];list.getLocationOnScreen(listXY);
+                            assertEquals("Selected row must be fully visible: rowY="+rowXY[1]
+                                    +" rowRect="+visibleRow+" listY="+listXY[1]
+                                    +" listHeight="+list.getHeight()+" listRect="+visibleList,
+                                    row.getHeight(),visibleRow.height());
                         });
                     }
                     scenario.onActivity(a->{
