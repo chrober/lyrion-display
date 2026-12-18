@@ -359,6 +359,12 @@
         text.style.setProperty('margin','0','important');
         text.style.setProperty('box-sizing','border-box','important');
         freezeTextLayout(t,text,r);
+        var rows=[];
+        for(var row=0;row<t.children.length;row++){
+            var child=t.children[row], rect=child.getBoundingClientRect();
+            rows.push({tag:child.tagName,classes:child.className,
+                text:child.textContent, left:rect.left,top:rect.top});
+        }
         var bg=null, bcss=getComputedStyle(parts.bg);
         if (pairedBackground() && parts.bg.classList.contains('np-bgnd-cover') &&
             bcss.backgroundImage!=='none' && getComputedStyle(parts.bgParent).display!=='none') {
@@ -381,7 +387,7 @@
         var progress=captureProgress(parts.progress);
         if(progress)extras.push(progress);
         return {parts:parts,text:text,bg:bg,bgImage:parts.bg.style.backgroundImage,bgUrl:requiredBackground(parts),extras:extras,masked:[],fading:[],
-            identity:trackIdentity(parts),artworkHeld:false,effects:[],effectCss:'',effectStyle:null,
+            identity:trackIdentity(parts),rows:rows,artworkHeld:false,effects:[],effectCss:'',effectStyle:null,
             scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
     }
     function absoluteUrl(url) {
@@ -526,29 +532,77 @@
         document.head.appendChild(v.effectStyle);
     }
     function advancedText() { return textEffect!=='crossfade'&&textEffect!=='sequential'; }
+    function queueMovement(v,node,dx,dy) {
+        if(Math.abs(dx)<0.5 && Math.abs(dy)<0.5)return;
+        var css=getComputedStyle(node),base=css.transform;
+        if(!base||base==='none')base=css.webkitTransform||'none';
+        if(base==='none')base='';
+        var id='lyrionMove'+serial+'_'+v.effects.length;
+        var from='translate('+dx+'px,'+dy+'px) '+base;
+        var to='translate(0px,0px) '+base;
+        var frames='from{-webkit-transform:'+from+';transform:'+from+';}'+
+            'to{-webkit-transform:'+to+';transform:'+to+';}';
+        var animation=id+' '+duration+'ms ease-in-out both!important;';
+        v.effectCss+='@-webkit-keyframes '+id+'{'+frames+'}@keyframes '+id+'{'+frames+'}'+
+            '['+EFFECT+'="'+id+'"]{-webkit-animation:'+animation+'animation:'+animation+'}';
+        v.effects.push(node);node.setAttribute(EFFECT,id);v.moving=true;
+    }
     function startTextFade(v,parts) {
-        // Fade the live native incoming text rather than a second frozen
-        // clone: elapsed/remaining time must continue updating during fade.
-        // Opacity alone does not affect Material's flex layout.
-        var nodes=visualNodes(parts);
-        for(var i=0;i<nodes.length;i++){
-            var node=nodes[i];
-            v.fading.push(node);
-            var effect=node===parts.progress?'crossfade':textEffect;
-            if(node!==parts.progress && advancedText())queueEffect(v,node,effect,'incoming');
-            node.setAttribute(TEXT_FADE,effect);
+        var children=parts.track.children, copies=v.text.children;
+        // If Material changes its structure, retain the established safe
+        // whole-container transition instead of guessing at row identities.
+        var selective=children.length===v.rows.length && copies.length===v.rows.length;
+        for(var i=0;selective && i<children.length;i++)
+            if(children[i].tagName!==v.rows[i].tag || children[i].className!==v.rows[i].classes)
+                selective=false;
+        v.liveNodes=visualNodes(parts);
+        var transition=advancedText()?'none':textEffect==='sequential'
+            ?'opacity '+(duration/2)+'ms ease-in-out':'opacity '+duration+'ms ease-in-out';
+        if(!selective) {
+            v.fading.push(parts.track);parts.track.setAttribute(TEXT_FADE,textEffect);
+            if(advancedText()){
+                queueEffect(v,parts.track,textEffect,'incoming');
+                queueEffect(v,v.text,textEffect,'outgoing');
+            }else v.text.style.opacity='0';
+        }else {
+            // Marker only: the parent itself must never fade.
+            v.fading.push(parts.track);parts.track.setAttribute(TEXT_FADE,'selective');
+            for(var j=0;j<children.length;j++){
+                var node=children[j],old=copies[j],before=v.rows[j];
+                if(node.textContent!==before.text){
+                    old.style.transition=transition;
+                    if(advancedText()){
+                        queueEffect(v,old,textEffect,'outgoing');
+                        queueEffect(v,node,textEffect,'incoming');
+                    }else old.style.opacity='0';
+                    v.fading.push(node);node.setAttribute(TEXT_FADE,textEffect);
+                }else {
+                    var now=node.getBoundingClientRect();
+                    old.style.visibility='hidden';
+                    queueMovement(v,node,before.left-now.left,before.top-now.top);
+                }
+            }
         }
-        for(var j=0;j<v.masked.length;j++)v.masked[j].removeAttribute(VISUAL_WAIT);
+        for(var k=0;k<v.extras.length;k++){
+            var extra=v.extras[k],clone=extra.clone;
+            var progress=clone.getAttribute(VISUAL_OVERLAY)==='progress';
+            var live=progress?parts.progress:null;
+            if(!progress)for(var x=0;x<parts.extra.length;x++)
+                if(parts.extra[x].className===extra.node.className){live=parts.extra[x];break;}
+            if(!live){clone.style.visibility='hidden';continue;}
+            var time=live.classList.contains('np-pos')||live.classList.contains('np-duration');
+            if(!progress && !time && live.textContent===clone.textContent){
+                clone.style.visibility='hidden';continue;
+            }
+            var effect=progress?'crossfade':textEffect;
+            v.fading.push(live);live.setAttribute(TEXT_FADE,effect);
+            if(!progress && advancedText()){
+                queueEffect(v,live,effect,'incoming');queueEffect(v,clone,effect,'outgoing');
+            }else clone.style.opacity='0';
+        }
+        for(var m=0;m<v.masked.length;m++)v.masked[m].removeAttribute(VISUAL_WAIT);
         v.masked=[];
         if(v.artworkHeld)v.parts.bg.removeAttribute(VISUAL_WAIT);
-        if(advancedText())queueEffect(v,v.text,textEffect,'outgoing');
-        else v.text.style.opacity='0';
-        for(var k=0;k<v.extras.length;k++){
-            var clone=v.extras[k].clone;
-            if(advancedText()&&clone.getAttribute(VISUAL_OVERLAY)!=='progress')
-                queueEffect(v,clone,textEffect,'outgoing');
-            else clone.style.opacity='0';
-        }
     }
     function clearVisualOverlay() {
         if (!visualOverlay) return;
@@ -829,8 +883,8 @@
                     // Unexpected replacement of a live incoming element
                     // during the fade: clean up rather than leave stale text.
                     var current=visualNodes(parts);
-                    if(current.length!==visualOverlay.fading.length ||
-                        current.some(function(n){return visualOverlay.fading.indexOf(n)<0;})) {
+                    if(!visualOverlay.liveNodes || current.length!==visualOverlay.liveNodes.length ||
+                        current.some(function(n){return visualOverlay.liveNodes.indexOf(n)<0;})) {
                         removeOverlay();
                     }
                 }
@@ -844,9 +898,7 @@
                 if (previous && previous.url===url && !waitingImage) {
                     // Do not freeze an animated transform/clip as the next
                     // native snapshot. On a rapid skip, restore layout first.
-                    if(visualOverlay && visualOverlay.fading.length &&
-                        (advancedText() || (visualOverlay.artworkHeld &&
-                            (coverEffect!=='crossfade' || (backgroundEffect!=='sync' && backgroundEffect!=='crossfade'))))){
+                    if(visualOverlay && visualOverlay.fading.length){
                         var currentParts=visualParts();
                         if(!currentParts){disable('unsupported-dom');return;}
                         if(!changedTrack(previous.visual.identity,trackIdentity(currentParts)))return;
