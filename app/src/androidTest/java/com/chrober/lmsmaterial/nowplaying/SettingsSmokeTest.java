@@ -679,6 +679,26 @@ public final class SettingsSmokeTest {
                         if(!ready[0])android.os.SystemClock.sleep(50);
                     }
                     assertTrue("Fixture catalogue did not load",ready[0]);
+                    // A short TV window previously left the ListView measured
+                    // below the clipped dialog and allowed selection off screen.
+                    scenario.onActivity(a->{
+                        int height=Math.round(520*a.getResources().getDisplayMetrics().density);
+                        dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,height);
+                        list.requestFocus();
+                        list.setSelection(0);
+                    });
+                    instrumentation.waitForIdleSync();
+                    for(int i=0;i<12;i++){
+                        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->{
+                            View row=list.getSelectedView();
+                            assertNotNull("Selected font row must be attached",row);
+                            android.graphics.Rect visibleRow=new android.graphics.Rect();
+                            assertTrue("Selected font row must be visible",row.getGlobalVisibleRect(visibleRow));
+                            assertEquals("Selected font row must be fully visible",row.getHeight(),visibleRow.height());
+                        });
+                    }
                     scenario.onActivity(a->{
                         assertTrue(list.requestFocus());
                         list.setSelectionFromTop(35,0);
