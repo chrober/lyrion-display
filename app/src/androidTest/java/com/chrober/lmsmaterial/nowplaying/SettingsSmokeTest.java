@@ -613,6 +613,9 @@ public final class SettingsSmokeTest {
         Context context=ApplicationProvider.getApplicationContext();
         android.app.Instrumentation instrumentation=InstrumentationRegistry.getInstrumentation();
         android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
+        android.content.SharedPreferences appPrefs=context.getSharedPreferences("material_now_playing",0);
+        boolean hadServer=appPrefs.contains("server"),hadPlayer=appPrefs.contains("player_id");
+        String previousServer=appPrefs.getString("server",null),previousPlayer=appPrefs.getString("player_id",null);
         java.io.File cacheFile=new java.io.File(context.getFilesDir(),"fontsource-catalogue.json");
         // Fresh local catalogue and disabled previews: no real provider requests.
         byte[] previous=null;
@@ -624,6 +627,9 @@ public final class SettingsSmokeTest {
         DownloadedFontStore store=new DownloadedFontStore(dir);
         try{
             prefs.edit().clear().commit();
+            // Avoid automatic discovery opening a separate asynchronous dialog
+            // on top of the keyboard during this interaction test.
+            appPrefs.edit().putString("server","127.0.0.1:1").remove("player_id").commit();
             FontsourceConsent consent=new FontsourceConsent(context);
             consent.setEnabled(true);
             org.json.JSONArray fonts=new org.json.JSONArray();
@@ -814,6 +820,10 @@ public final class SettingsSmokeTest {
             }
         }finally{
             prefs.edit().clear().commit();
+            android.content.SharedPreferences.Editor restore=appPrefs.edit();
+            if(hadServer)restore.putString("server",previousServer);else restore.remove("server");
+            if(hadPlayer)restore.putString("player_id",previousPlayer);else restore.remove("player_id");
+            restore.commit();
             if(previous==null)cacheFile.delete();
             else try(java.io.FileOutputStream out=new java.io.FileOutputStream(cacheFile)){out.write(previous);}
             for(int i=0;i<3;i++)store.remove(String.format(java.util.Locale.ROOT,"navigation-font-%02d",i));
