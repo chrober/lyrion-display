@@ -82,7 +82,8 @@ final class OnlineFontBrowser {
     private final DownloadedFontStore store;
     private final Listener listener;
     private AlertDialog dialog;
-    private TextView status;
+    private TextView status,countStatus;
+    private AlertDialog consentDialog;
     private EditText search;
     private Spinner category;
     private ListView list;
@@ -110,6 +111,11 @@ final class OnlineFontBrowser {
         if(consent.enabled())session=consent.session();
     }
     private int dp(int n) {return Math.round(n*activity.getResources().getDisplayMetrics().density);}
+    private LinearLayout.LayoutParams spacedRow(int topDp){
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.topMargin=dp(topDp);
+        return params;
+    }
 
     void show() {
         android.widget.FrameLayout root=new android.widget.FrameLayout(activity);
@@ -145,7 +151,9 @@ final class OnlineFontBrowser {
         privacyControls.addView(allowOnline,new LinearLayout.LayoutParams(0,-2,1));
         android.widget.Button privacy=activity.button("Privacy information");
         privacy.setOnClickListener(v -> showPrivacyInformation());
-        privacyControls.addView(privacy,new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout.LayoutParams privacyParams=new LinearLayout.LayoutParams(-2,-2);
+        privacyParams.leftMargin=dp(8);
+        privacyControls.addView(privacy,privacyParams);
         header.addView(privacyControls,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout tabs=new LinearLayout(activity);
         browseTab=tab("Browse");
@@ -154,9 +162,29 @@ final class OnlineFontBrowser {
         tabs.addView(tabItem(browseTab,browseIndicator),new LinearLayout.LayoutParams(0,-2,1));
         tabs.addView(tabItem(installedTab,installedIndicator),new LinearLayout.LayoutParams(0,-2,1));
         updateTabs();
-        header.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
-        search=new EditText(activity);
+        header.addView(tabs,spacedRow(8));
+        search=new EditText(activity){
+            @Override public boolean onKeyPreIme(int keyCode,KeyEvent event){
+                if(keyCode==KeyEvent.KEYCODE_BACK && hasFocus()){
+                    if(event.getAction()==KeyEvent.ACTION_UP)finishSearch();
+                    return event.getAction()==KeyEvent.ACTION_DOWN||event.getAction()==KeyEvent.ACTION_UP;
+                }
+                return super.onKeyPreIme(keyCode,event);
+            }
+        };
         search.setSingleLine(true);search.setHint("Search fonts…");
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        search.setOnEditorActionListener((view,action,event)->{
+            boolean enter=event!=null&&event.getKeyCode()==KeyEvent.KEYCODE_ENTER;
+            if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE||
+                    action==android.view.inputmethod.EditorInfo.IME_ACTION_NEXT||
+                    action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH||
+                    action==android.view.inputmethod.EditorInfo.IME_ACTION_GO||enter){
+                if(event==null||event.getAction()==KeyEvent.ACTION_UP)finishSearch();
+                return true;
+            }
+            return false;
+        });
         search.setContentDescription("Search fonts");
         search.setTextColor(activity.settingsTextColor());
         search.setHintTextColor(activity.settingsSecondaryColor());
@@ -167,7 +195,7 @@ final class OnlineFontBrowser {
             if(event.getAction()==KeyEvent.ACTION_UP)showSearchKeyboard();
             return event.getAction()==KeyEvent.ACTION_DOWN||event.getAction()==KeyEvent.ACTION_UP;
         });
-        header.addView(activity.framedControl(search),new LinearLayout.LayoutParams(-1,-2));
+        header.addView(activity.framedControl(search),spacedRow(8));
         browseControls=new LinearLayout(activity);
         browseControls.setGravity(android.view.Gravity.CENTER_VERTICAL);
         category=new Spinner(activity);
@@ -180,21 +208,28 @@ final class OnlineFontBrowser {
         jumpTo=activity.button("Jump to…");
         jumpTo.setContentDescription("Jump to font initial");
         jumpTo.setEnabled(false);
-        browseControls.addView(jumpTo,new LinearLayout.LayoutParams(-2,-2));
-        header.addView(browseControls,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams jumpParams=new LinearLayout.LayoutParams(-2,-2);
+        jumpParams.leftMargin=dp(8);
+        browseControls.addView(jumpTo,jumpParams);
+        header.addView(browseControls,spacedRow(8));
         showPreviews=new android.widget.CheckBox(activity);
         showPreviews.setText("Show previews");activity.styleSettingsCheckbox(showPreviews);
         showPreviews.setChecked(options.showPreviews);
-        header.addView(showPreviews,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(showPreviews,spacedRow(4));
         installedControls=new LinearLayout(activity);
         selectAll=activity.button("Select all");
         removeSelected=activity.button("Remove selected");
         installedControls.addView(selectAll,new LinearLayout.LayoutParams(0,-2,1));
-        installedControls.addView(removeSelected,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams removeParams=new LinearLayout.LayoutParams(0,-2,1);
+        removeParams.leftMargin=dp(8);
+        installedControls.addView(removeSelected,removeParams);
         installedControls.setVisibility(View.GONE);
-        header.addView(installedControls,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(installedControls,spacedRow(8));
+        countStatus=activity.label("",14,activity.settingsSecondaryColor(),false);
+        countStatus.setVisibility(View.GONE);
+        header.addView(countStatus,spacedRow(8));
         status=activity.label("Loading font catalogue…",14,activity.settingsSecondaryColor(),false);
-        header.addView(status,new LinearLayout.LayoutParams(-1,-2));
+        header.addView(status,spacedRow(4));
         list=new ListView(activity){
             @Override protected void onFocusChanged(boolean focused,int direction,android.graphics.Rect previous){
                 super.onFocusChanged(focused,direction,previous);
@@ -208,8 +243,10 @@ final class OnlineFontBrowser {
         LinearLayout actions=new LinearLayout(activity);
         refreshButton=activity.button("Refresh");closeButton=activity.button("Close");
         actions.addView(refreshButton,new LinearLayout.LayoutParams(0,-2,1));
-        actions.addView(closeButton,new LinearLayout.LayoutParams(0,-2,1));
-        content.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams closeParams=new LinearLayout.LayoutParams(0,-2,1);
+        closeParams.leftMargin=dp(8);
+        actions.addView(closeButton,closeParams);
+        content.addView(actions,spacedRow(8));
         LinearLayout listPanel=new LinearLayout(activity);
         listPanel.setOrientation(LinearLayout.VERTICAL);
         Runnable reflow=() -> reflowLayout(root,content,headerScroll,heading,listPanel,actions,privacy);
@@ -378,14 +415,14 @@ final class OnlineFontBrowser {
             content.addView(headerScroll,left);
             listPanel.addView(heading,new LinearLayout.LayoutParams(-1,-2));
             listPanel.addView(list,new LinearLayout.LayoutParams(-1,0,1));
-            listPanel.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+            listPanel.addView(actions,spacedRow(8));
             content.addView(listPanel,new LinearLayout.LayoutParams(0,-1,0.56f));
         }else{
             content.setOrientation(LinearLayout.VERTICAL);
             content.addView(heading,new LinearLayout.LayoutParams(-1,-2));
             content.addView(headerScroll,new LinearLayout.LayoutParams(-1,-2));
             content.addView(list,new LinearLayout.LayoutParams(-1,0,1));
-            content.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+            content.addView(actions,spacedRow(8));
         }
         if(focused!=null)focused.post(() -> {
             if(!active()||!focused.isAttachedToWindow())return;
@@ -396,6 +433,15 @@ final class OnlineFontBrowser {
                 list.setSelectionFromTop(position,bounded);
             }
         });
+    }
+
+    private void finishSearch(){
+        android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)
+                activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+        if(ime!=null)ime.hideSoftInputFromWindow(search.getWindowToken(),0);
+        if(!visible.isEmpty())list.requestFocus();
+        else if(!installedMode&&category.isShown())category.requestFocus();
+        else closeButton.requestFocus();
     }
 
     private void showSearchKeyboard(){
@@ -410,7 +456,11 @@ final class OnlineFontBrowser {
 
     private void requestPermission() {
         consent.markSeen();
-        new AlertDialog.Builder(activity).setTitle("Online fonts")
+        TextView title=activity.label("Online fonts",28,activity.settingsTextColor(),true);
+        title.setTag("font-consent:title");
+        title.setPadding(dp(28),dp(22),dp(28),dp(8));
+        title.setBackgroundColor(activity.settingsBackgroundColor());
+        consentDialog=new AlertDialog.Builder(activity).setCustomTitle(title)
                 .setMessage(FontsourceConsent.NOTICE)
                 .setNegativeButton("Cancel",null)
                 .setNeutralButton("Privacy information",(d,w)->showPrivacyInformation())
@@ -421,7 +471,18 @@ final class OnlineFontBrowser {
                     reflectPermission(true);
                     switchTab(false);
                     refresh(false);
-                }).show();
+                }).create();
+        consentDialog.show();
+        if(consentDialog.getWindow()!=null)consentDialog.getWindow().setBackgroundDrawable(
+                new android.graphics.drawable.ColorDrawable(activity.settingsBackgroundColor()));
+        TextView message=consentDialog.findViewById(android.R.id.message);
+        if(message!=null){message.setTextColor(activity.settingsTextColor());message.setTextSize(16);}
+        for(int which:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL,AlertDialog.BUTTON_POSITIVE}){
+            android.widget.Button control=consentDialog.getButton(which);
+            android.widget.Button styled=activity.button(control.getText().toString());
+            control.setAllCaps(false);control.setTextSize(16);
+            control.setTextColor(styled.getTextColors());control.setBackground(styled.getBackground());
+        }
     }
 
     private void disableOnline() {
@@ -450,10 +511,15 @@ final class OnlineFontBrowser {
                 installed=saved;sizes.clear();sizes.putAll(usage);
                 filter();
                 if(!consent.enabled()&&installedMode)
-                    status.setText(installed.size()+" downloaded fonts · "+formatBytes(totalBytes())
+                    setNotice(installed.size()+" downloaded fonts · "+formatBytes(totalBytes())
                             +" · Online access disabled");
             });
         });
+    }
+
+    private void setNotice(String message){
+        status.setText(message);
+        status.setVisibility(message==null||message.isEmpty()?View.GONE:View.VISIBLE);
     }
 
     private long totalBytes(){
@@ -487,7 +553,7 @@ final class OnlineFontBrowser {
         if(busy||!online())return;
         final FontsourceClient.Session request=session;
         setBusy(true);
-        status.setText("Checking font catalogue…");
+        setNotice("Checking font catalogue…");
         if(force){previewFailed.clear();incompatible.clear();previewFaces.clear();}
         WORKER.execute(() -> {
             FontCatalogueCache.Snapshot old=cache.load();
@@ -498,15 +564,15 @@ final class OnlineFontBrowser {
                 installed=saved;sizes.clear();sizes.putAll(usage);
                 if(old!=null)catalogue=old.fonts;
                 filter();
-                status.setText(old==null?"Loading font catalogue…":"Showing cached catalogue · checking for updates…");
+                setNotice(old==null?"Loading font catalogue…":"Showing cached catalogue · checking for updates…");
             });
             try {
                 FontCatalogueCache.Snapshot current=cache.refresh(request,force,System.currentTimeMillis());
                 postOnline(request,() -> {catalogue=current.fonts;filter();setBusy(false);
-                    if(!installedMode)status.setText("Font catalogue · "+catalogue.length()+" families");});
+                    if(!installedMode)setNotice("");});
             }catch(Exception e){
                 postOnline(request,() -> {setBusy(false);
-                    if(!installedMode)status.setText(old==null?"Catalogue unavailable. Try Refresh.":"Refresh failed · showing cached catalogue");});
+                    if(!installedMode)setNotice(old==null?"Catalogue unavailable. Try Refresh.":"Refresh failed · showing cached catalogue");});
             }
         });
     }
@@ -554,10 +620,15 @@ final class OnlineFontBrowser {
         installedTab.setText("Installed ("+installed.size()+")");
         jumpTo.setEnabled(!installedMode&&!busy&&online()&&!visible.isEmpty());
         if(installedMode) {
-            status.setText(installed.size()+" downloaded fonts · "+formatBytes(totalBytes())
+            countStatus.setVisibility(View.GONE);
+            setNotice(installed.size()+" downloaded fonts · "+formatBytes(totalBytes())
                     +(online()?"":" · Online access disabled"));
             updateChecks();
-        }else schedulePreviews();
+        }else{
+            countStatus.setText(visible.size()+" shown · "+catalogue.length()+" catalogue families");
+            countStatus.setVisibility(View.VISIBLE);
+            schedulePreviews();
+        }
     }
 
     private static String browseLabel(Entry e){
@@ -664,7 +735,7 @@ final class OnlineFontBrowser {
         list.setChoiceMode(installedMode?ListView.CHOICE_MODE_MULTIPLE:ListView.CHOICE_MODE_NONE);
         list.setAdapter(adapter);
         setBusy(false);filter();
-        if(!installedMode)status.setText("Font catalogue · "+catalogue.length()+" families");
+        if(!installedMode)setNotice("");
     }
     private void updateChecks() {
         if(!installedMode||list==null)return;
@@ -699,7 +770,7 @@ final class OnlineFontBrowser {
                             if(!removedKeys.isEmpty())listener.removed(removedKeys);
                             localBusy=false;setBusy(false);dialog.setCancelable(true);
                             closeButton.setEnabled(true);
-                            filter();if(removed.size()!=ids.size())status.setText("Some fonts could not be removed");
+                            filter();if(removed.size()!=ids.size())setNotice("Some fonts could not be removed");
                         });
                     });
                 }).show();
@@ -884,7 +955,7 @@ final class OnlineFontBrowser {
         // A prior preview failure may be transient; always allow a fresh preflight.
         if(!online())return;
         final FontsourceClient.Session request=session;
-        setBusy(true);status.setText("Checking "+entry.name+"…");
+        setBusy(true);setNotice("Checking "+entry.name+"…");
         WORKER.execute(() -> {
             try{
                 DownloadedFontStore.Plan plan=DownloadedFontStore.prepare(entry.id,request);
@@ -894,7 +965,7 @@ final class OnlineFontBrowser {
                     if(e.getMessage()!=null&&e.getMessage().contains("No compatible static")){
                         incompatible.add(entry.id);adapter.notifyDataSetChanged();
                     }
-                    status.setText("Cannot prepare font: "+(e.getMessage()==null?"Try again.":e.getMessage()));});
+                    setNotice("Cannot prepare font: "+(e.getMessage()==null?"Try again.":e.getMessage()));});
             }
         });
     }
@@ -902,23 +973,23 @@ final class OnlineFontBrowser {
         if(!online())return;
         final FontsourceClient.Session request=session;
         setBusy(true);
-        status.setText("Downloading "+entry.name+"…");
+        setNotice("Downloading "+entry.name+"…");
         WORKER.execute(() -> {
             try{
                 DownloadedFontStore.Font font=store.install(plan,request,(done,total)->
-                        postOnline(request,() -> status.setText("Downloading "+entry.name+" · "+done+"/"+total+" files")));
+                        postOnline(request,() -> setNotice("Downloading "+entry.name+" · "+done+"/"+total+" files")));
                 List<DownloadedFontStore.Font> saved=store.installed();
                 long bytes=store.size(font.id);
                 postOnline(request,() -> {
                     installed=saved;sizes.put(font.id,bytes);
                     updateBrowseRow(entry,true);
                     setBusy(false);
-                    status.setText(font.family+" installed");
+                    setNotice(font.family+" installed");
                 });
             }catch(Exception e){
                 postOnline(request,() -> {
                     setBusy(false);
-                    status.setText("Download failed. "+(e.getMessage()==null?"Try again.":e.getMessage()));
+                    setNotice("Download failed. "+(e.getMessage()==null?"Try again.":e.getMessage()));
                 });
             }
         });
@@ -942,7 +1013,7 @@ final class OnlineFontBrowser {
                                 listener.removed(Collections.singletonList(DownloadedFontStore.KEY_PREFIX+entry.id));
                                 updateBrowseRow(entry,false);
                             }
-                            status.setText(removed?"Font removed":"Could not remove font");
+                            setNotice(removed?"Font removed":"Could not remove font");
                         });
                     });
                 }).show();
