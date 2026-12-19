@@ -945,8 +945,20 @@ public final class SettingsSmokeTest {
                         if(!localPreview[0])android.os.SystemClock.sleep(50);
                     }
                     assertTrue("Installed font must preview offline from local WOFF",localPreview[0]);
+                    scenario.onActivity(a->assertTrue(previewText.requestFocus()));
+                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+                    boolean[] previewInputActive={false};
+                    for(int i=0;i<100&&!previewInputActive[0];i++){
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->{
+                            android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)
+                                    a.getSystemService(Context.INPUT_METHOD_SERVICE);
+                            previewInputActive[0]=ime!=null&&ime.isActive(previewText);
+                        });
+                        if(!previewInputActive[0])android.os.SystemClock.sleep(50);
+                    }
+                    assertTrue("D-pad must open the preview editor keyboard",previewInputActive[0]);
                     scenario.onActivity(a->{
-                        assertTrue(previewText.requestFocus());
                         previewText.setText("Piano & drums 123");
                         View row=list.getChildAt(0);
                         TextView sample=row==null?null:row.findViewById(android.R.id.text2);
