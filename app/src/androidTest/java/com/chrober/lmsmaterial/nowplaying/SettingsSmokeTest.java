@@ -633,6 +633,15 @@ public final class SettingsSmokeTest {
             FontsourceConsent consent=new FontsourceConsent(context);
             consent.setEnabled(true);
             org.json.JSONArray fonts=new org.json.JSONArray();
+            byte[] localWoff=OnlineFontStorageTest.fixtureWoff();
+            byte[] cachedTtf;
+            try(java.io.InputStream in=context.getAssets().open("fonts/arya/regular.ttf")){
+                cachedTtf=FontsourceClient.read(in,FontPreviewCache.MAX_PREVIEW_BYTES);
+            }
+            String cachedUrl="https://cdn.jsdelivr.net/fontsource/fonts/navigation-font-10@5.0.0/latin-400-normal.ttf";
+            DownloadedFontStore.Face cachedFace=new DownloadedFontStore.Face(400,"latin","U+0000-00FF","","",cachedUrl);
+            new FontPreviewCache(context.getCacheDir()).get(new DownloadedFontStore.Plan("navigation-font-10","Navigation Font 10","5.0.0",
+                    java.util.Collections.singletonList(cachedFace)),(u,t,l)->new FontsourceClient.Response(200,null,cachedTtf));
             for(int i=0;i<80;i++){
                 String id=String.format(java.util.Locale.ROOT,"navigation-font-%02d",i);
                 String family=String.format(java.util.Locale.ROOT,"Navigation Font %02d",i);
@@ -643,7 +652,7 @@ public final class SettingsSmokeTest {
                     assertTrue(fontDir.mkdirs());
                     for(String name:new String[]{"0.woff","0.woff2","LICENSE"})
                         try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(fontDir,name))){
-                            out.write(new byte[]{1,2,3});
+                            out.write(name.equals("0.woff")?localWoff:new byte[]{1,2,3});
                         }
                     org.json.JSONObject face=new org.json.JSONObject().put("weight",400)
                             .put("range","U+0000-00FF").put("woff","0.woff").put("woff2","0.woff2");
@@ -908,6 +917,40 @@ public final class SettingsSmokeTest {
                             assertEquals("Back keeps the live filter","music",search.getText().toString());
                         });
                     }
+                    // Revoke online access and exercise both local installed faces and an older cached preview.
+                    android.widget.CheckBox allow=fontBrowserField(b,"allowOnline",android.widget.CheckBox.class);
+                    scenario.onActivity(a->{
+                        search.setText("");allow.setChecked(false);
+                        assertEquals(View.VISIBLE,previews.getVisibility());previews.setChecked(true);
+                        assertTrue(installed.isSelected());
+                    });
+                    boolean[] localPreview={false};
+                    for(int i=0;i<100&&!localPreview[0];i++){
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->{
+                            View row=list.getChildAt(0);
+                            TextView sample=row==null?null:row.findViewById(android.R.id.text2);
+                            localPreview[0]=sample!=null&&"Music for every moment".contentEquals(sample.getText());
+                        });
+                        if(!localPreview[0])android.os.SystemClock.sleep(50);
+                    }
+                    assertTrue("Installed font must preview offline from local WOFF",localPreview[0]);
+                    scenario.onActivity(a->{
+                        browse.performClick();assertTrue(browse.isSelected());
+                        assertEquals(View.VISIBLE,previews.getVisibility());
+                        search.setText("Navigation Font 10");
+                    });
+                    boolean[] cachedPreview={false};
+                    for(int i=0;i<100&&!cachedPreview[0];i++){
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->{
+                            View row=list.getChildAt(0);
+                            TextView sample=row==null?null:row.findViewById(android.R.id.text2);
+                            cachedPreview[0]=sample!=null&&"Music for every moment".contentEquals(sample.getText());
+                        });
+                        if(!cachedPreview[0])android.os.SystemClock.sleep(50);
+                    }
+                    assertTrue("Cached preview must be available after revoking online access",cachedPreview[0]);
                 }finally{scenario.onActivity(a->dialog.dismiss());}
             }
         }finally{
