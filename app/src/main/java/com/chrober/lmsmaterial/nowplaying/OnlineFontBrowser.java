@@ -26,6 +26,7 @@ import org.json.JSONObject;
 final class OnlineFontBrowser {
     static final String BROWSE_LABEL = "Manage online fonts…";
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+    static final String DEFAULT_PREVIEW_TEXT="For the music is your special friend";
     private static final int MAX_PREVIEW_LOADS=3;
     private static final ExecutorService PREVIEWS = Executors.newFixedThreadPool(MAX_PREVIEW_LOADS);
     private final android.os.Handler previewHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -65,6 +66,7 @@ final class OnlineFontBrowser {
     /** UI-only preferences shared by dialogs in one Activity session. */
     static final class SessionOptions {
         boolean showPreviews;
+        String previewText=DEFAULT_PREVIEW_TEXT;
         String category="all";
 
         void setCategory(String key){
@@ -84,7 +86,8 @@ final class OnlineFontBrowser {
     private AlertDialog dialog;
     private TextView status,countStatus;
     private AlertDialog consentDialog,privacyDialog;
-    private EditText search;
+    private EditText search,previewText;
+    private View previewTextFrame;
     private Spinner category;
     private ListView list;
     private ArrayAdapter<String> adapter;
@@ -159,6 +162,24 @@ final class OnlineFontBrowser {
         showPreviews.setText("Show previews");activity.styleSettingsCheckbox(showPreviews);
         showPreviews.setChecked(options.showPreviews);
         header.addView(showPreviews,spacedRow(4));
+        previewText=createTextEditor("Preview text", "Preview text");
+        previewText.setText(options.previewText);
+        previewTextFrame=activity.framedControl(previewText);
+        previewTextFrame.setVisibility(options.showPreviews?View.VISIBLE:View.GONE);
+        header.addView(previewTextFrame,spacedRow(4));
+        previewText.addTextChangedListener(new TextWatcher(){
+            @Override public void beforeTextChanged(CharSequence value,int start,int count,int after){}
+            @Override public void onTextChanged(CharSequence value,int start,int before,int count){
+                options.previewText=value.toString();
+                // Rebind only visible rows: preserve keyboard focus, list selection and scroll.
+                if(list==null||adapter==null)return;
+                for(int i=0;i<list.getChildCount();i++){
+                    int position=list.getFirstVisiblePosition()+i;
+                    if(position>=0&&position<visible.size())adapter.getView(position,list.getChildAt(i),list);
+                }
+            }
+            @Override public void afterTextChanged(Editable value){}
+        });
         LinearLayout tabs=new LinearLayout(activity);
         browseTab=tab("Browse");
         installedTab=tab("Installed (0)");
@@ -167,38 +188,7 @@ final class OnlineFontBrowser {
         tabs.addView(tabItem(installedTab,installedIndicator),new LinearLayout.LayoutParams(0,-2,1));
         updateTabs();
         header.addView(tabs,spacedRow(8));
-        search=new EditText(activity){
-            @Override public boolean onKeyPreIme(int keyCode,KeyEvent event){
-                if(keyCode==KeyEvent.KEYCODE_BACK && hasFocus()){
-                    if(event.getAction()==KeyEvent.ACTION_UP)finishSearch();
-                    return event.getAction()==KeyEvent.ACTION_DOWN||event.getAction()==KeyEvent.ACTION_UP;
-                }
-                return super.onKeyPreIme(keyCode,event);
-            }
-        };
-        search.setSingleLine(true);search.setHint("Search fonts…");
-        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-        search.setOnEditorActionListener((view,action,event)->{
-            boolean enter=event!=null&&event.getKeyCode()==KeyEvent.KEYCODE_ENTER;
-            if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE||
-                    action==android.view.inputmethod.EditorInfo.IME_ACTION_NEXT||
-                    action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH||
-                    action==android.view.inputmethod.EditorInfo.IME_ACTION_GO||enter){
-                if(event==null||event.getAction()==KeyEvent.ACTION_UP)finishSearch();
-                return true;
-            }
-            return false;
-        });
-        search.setContentDescription("Search fonts");
-        search.setTextColor(activity.settingsTextColor());
-        search.setHintTextColor(activity.settingsSecondaryColor());
-        search.setTextSize(18);
-        search.setOnClickListener(v -> showSearchKeyboard());
-        search.setOnKeyListener((v,key,event)->{
-            if(key!=KeyEvent.KEYCODE_DPAD_CENTER)return false;
-            if(event.getAction()==KeyEvent.ACTION_UP)showSearchKeyboard();
-            return event.getAction()==KeyEvent.ACTION_DOWN||event.getAction()==KeyEvent.ACTION_UP;
-        });
+        search=createTextEditor("Search fonts…","Search fonts");
         header.addView(activity.framedControl(search),spacedRow(8));
         browseControls=new LinearLayout(activity);
         browseControls.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -253,7 +243,7 @@ final class OnlineFontBrowser {
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,oright,obottom)->reflow.run());
         root.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus,newFocus)->{
             // Avoid reparenting a focused editor while the IME is open.
-            if(oldFocus==search && newFocus!=search)root.post(reflow);
+            if((oldFocus==search||oldFocus==previewText)&&newFocus!=oldFocus)root.post(reflow);
         });
         dialog=new AlertDialog.Builder(activity).create();
         dialog.show();
@@ -296,6 +286,8 @@ final class OnlineFontBrowser {
         installedTab.setOnClickListener(v -> switchTab(true));
         showPreviews.setOnCheckedChangeListener((v,checked) -> {
             options.showPreviews=checked;
+            if(!checked&&previewText.hasFocus())finishEditor(previewText);
+            previewTextFrame.setVisibility(checked?View.VISIBLE:View.GONE);
             adapter.notifyDataSetChanged();schedulePreviews();
         });
         selectAll.setOnClickListener(v -> {
@@ -407,7 +399,7 @@ final class OnlineFontBrowser {
     private void reflowLayout(android.widget.FrameLayout root,LinearLayout content,
             android.widget.ScrollView headerScroll,TextView heading,LinearLayout listPanel,
             LinearLayout actions,android.widget.Button privacy){
-        if(closed||root.getWidth()<=0||root.getHeight()<=0||search.hasFocus())return;
+        if(closed||root.getWidth()<=0||root.getHeight()<=0||(search!=null&&search.hasFocus())||(previewText!=null&&previewText.hasFocus()))return;
         float density=activity.getResources().getDisplayMetrics().density;
         int widthDp=Math.round(root.getWidth()/density),heightDp=Math.round(root.getHeight()/density);
         int uiMode=activity.getResources().getConfiguration().uiMode;
@@ -432,6 +424,7 @@ final class OnlineFontBrowser {
         privacy.setNextFocusRightId(right);
         jumpTo.setNextFocusRightId(right);
         showPreviews.setNextFocusRightId(right);
+        previewText.setNextFocusRightId(right);
         removeSelected.setNextFocusRightId(right);
         if(side){
             content.setOrientation(LinearLayout.HORIZONTAL);
@@ -460,22 +453,55 @@ final class OnlineFontBrowser {
         });
     }
 
-    private void finishSearch(){
+    private EditText createTextEditor(String hint,String description){
+        EditText editor=new EditText(activity){
+            @Override public boolean onKeyPreIme(int keyCode,KeyEvent event){
+                if(keyCode==KeyEvent.KEYCODE_BACK&&hasFocus()){
+                    if(event.getAction()==KeyEvent.ACTION_UP)finishEditor(this);
+                    return event.getAction()==KeyEvent.ACTION_DOWN||event.getAction()==KeyEvent.ACTION_UP;
+                }
+                return super.onKeyPreIme(keyCode,event);
+            }
+        };
+        editor.setSingleLine(true);editor.setHint(hint);editor.setContentDescription(description);
+        editor.setTextColor(activity.settingsTextColor());editor.setHintTextColor(activity.settingsSecondaryColor());
+        editor.setTextSize(18);editor.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        editor.setOnEditorActionListener((view,action,event)->{
+            boolean enter=event!=null&&event.getKeyCode()==KeyEvent.KEYCODE_ENTER;
+            if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE||
+                    action==android.view.inputmethod.EditorInfo.IME_ACTION_NEXT||
+                    action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH||
+                    action==android.view.inputmethod.EditorInfo.IME_ACTION_GO||enter){
+                if(event==null||event.getAction()==KeyEvent.ACTION_UP)finishEditor(editor);
+                return true;
+            }
+            return false;
+        });
+        editor.setOnClickListener(v -> showEditorKeyboard(editor));
+        editor.setOnKeyListener((v,key,event)->{
+            if(key!=KeyEvent.KEYCODE_DPAD_CENTER)return false;
+            if(event.getAction()==KeyEvent.ACTION_UP)showEditorKeyboard(editor);
+            return event.getAction()==KeyEvent.ACTION_DOWN||event.getAction()==KeyEvent.ACTION_UP;
+        });
+        return editor;
+    }
+
+    private void finishEditor(EditText editor){
         android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)
                 activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
-        if(ime!=null)ime.hideSoftInputFromWindow(search.getWindowToken(),0);
+        if(ime!=null)ime.hideSoftInputFromWindow(editor.getWindowToken(),0);
         if(!visible.isEmpty())list.requestFocus();
         else if(!installedMode&&category.isShown())category.requestFocus();
         else closeButton.requestFocus();
     }
 
-    private void showSearchKeyboard(){
-        search.requestFocus();
-        search.post(() -> {
-            if(!active()||!search.hasFocus())return;
+    private void showEditorKeyboard(EditText editor){
+        editor.requestFocus();
+        editor.post(() -> {
+            if(!active()||!editor.hasFocus())return;
             android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)
                     activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
-            if(ime!=null)ime.showSoftInput(search,0);
+            if(ime!=null)ime.showSoftInput(editor,0);
         });
     }
 
@@ -687,7 +713,7 @@ final class OnlineFontBrowser {
                 sample.setVisibility(showPreviews.isChecked()?View.VISIBLE:View.GONE);
                 if(entry!=null&&showPreviews.isChecked()){
                     android.graphics.Typeface face=previewFaces.get(entry.id);
-                    if(face!=null){sample.setTypeface(face);sample.setText("Music for every moment");sample.setTextSize(20);}
+                    if(face!=null){sample.setTypeface(face);sample.setText(options.previewText);sample.setTextSize(20);}
                     else {sample.setTextSize(14);sample.setText(incompatible.contains(entry.id)
                             ?"Unsupported package":previewFailed.contains(entry.id)
                             ?"Preview unavailable":"");}
@@ -727,7 +753,7 @@ final class OnlineFontBrowser {
                 row.sample.setTypeface(face==null?android.graphics.Typeface.DEFAULT:face);
                 row.sample.setTextSize(face==null?14:20);
                 row.sample.setText(face==null?(entry!=null&&previewFailed.contains(entry.id)?"Preview unavailable":"")
-                        :"Music for every moment");
+                        :options.previewText);
                 return row;
             }
         };
