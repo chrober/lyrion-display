@@ -27,6 +27,7 @@ final class OnlineFontBrowser {
     static final String BROWSE_LABEL = "Manage online fonts…";
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     static final String DEFAULT_PREVIEW_TEXT="For the music is your special friend";
+    static final String PREVIEW_TEXT_KEY="font_preview_text";
     private static final int MAX_PREVIEW_LOADS=3;
     private static final ExecutorService PREVIEWS = Executors.newFixedThreadPool(MAX_PREVIEW_LOADS);
     private final android.os.Handler previewHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -107,6 +108,9 @@ final class OnlineFontBrowser {
     OnlineFontBrowser(MainActivity activity, DownloadedFontStore store, SessionOptions options, Listener listener) {
         this.activity=activity;
         this.options=options;
+        String savedText=activity.getSharedPreferences("material_now_playing",0)
+                .getString(PREVIEW_TEXT_KEY,DEFAULT_PREVIEW_TEXT);
+        this.options.previewText=savedText==null||savedText.isEmpty()?DEFAULT_PREVIEW_TEXT:savedText;
         this.cache=new FontCatalogueCache(activity.getFilesDir());
         this.store=store;this.listener=listener;
         this.previewCache=new FontPreviewCache(activity.getCacheDir());
@@ -162,7 +166,7 @@ final class OnlineFontBrowser {
         showPreviews.setText("Show previews");activity.styleSettingsCheckbox(showPreviews);
         showPreviews.setChecked(options.showPreviews);
         header.addView(showPreviews,spacedRow(4));
-        previewText=createTextEditor("Preview text", "Preview text");
+        previewText=createTextEditor(DEFAULT_PREVIEW_TEXT, "Preview text");
         previewText.setText(options.previewText);
         previewTextFrame=activity.framedControl(previewText);
         previewTextFrame.setVisibility(options.showPreviews?View.VISIBLE:View.GONE);
@@ -170,7 +174,11 @@ final class OnlineFontBrowser {
         previewText.addTextChangedListener(new TextWatcher(){
             @Override public void beforeTextChanged(CharSequence value,int start,int count,int after){}
             @Override public void onTextChanged(CharSequence value,int start,int before,int count){
-                options.previewText=value.toString();
+                String entered=value.toString();
+                options.previewText=entered.isEmpty()?DEFAULT_PREVIEW_TEXT:entered;
+                android.content.SharedPreferences.Editor prefs=activity.getSharedPreferences("material_now_playing",0).edit();
+                if(entered.isEmpty())prefs.remove(PREVIEW_TEXT_KEY);else prefs.putString(PREVIEW_TEXT_KEY,entered);
+                prefs.apply();
                 // Rebind only visible rows: preserve keyboard focus, list selection and scroll.
                 if(list==null||adapter==null)return;
                 for(int i=0;i<list.getChildCount();i++){
