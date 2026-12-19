@@ -11,10 +11,13 @@ final class FontListNavigation {
     static final String[] CATEGORY_KEYS={"all","sans-serif","serif","display","handwriting","monospace"};
 
     // Landscape layouts need enough width for both readable columns.
-    // Use window dimensions, not device type; portrait and narrow windows
+    // Use window dimensions and TV mode; portrait and narrow windows
     // always retain the single-column presentation.
     static boolean sideBySide(int widthDp,int heightDp){
-        return widthDp>=600 && heightDp>0 && heightDp<=600
+        return sideBySide(widthDp,heightDp,false);
+    }
+    static boolean sideBySide(int widthDp,int heightDp,boolean television){
+        return widthDp>=600 && heightDp>0 && (television||heightDp<=600)
                 && (long)widthDp*5 >= (long)heightDp*6;
     }
     static int categoryIndex(String key){
