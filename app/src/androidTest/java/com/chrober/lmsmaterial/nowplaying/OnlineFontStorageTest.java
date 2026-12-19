@@ -22,6 +22,53 @@ public final class OnlineFontStorageTest {
     private static byte[] utf8(String s){return s.getBytes(StandardCharsets.UTF_8);}
     private static final String CATALOGUE="[{\"id\":\"abel\",\"family\":\"Abel\",\"type\":\"google\"}]";
 
+    /** Build a real compressed WOFF fixture from the bundled licensed TTF. */
+    static byte[] fixtureWoff() throws Exception {
+        byte[] source;
+        try(java.io.InputStream input=ApplicationProvider.getApplicationContext().getAssets().open("fonts/arya/regular.ttf")){
+            source=FontsourceClient.read(input,FontsourceClient.MAX_FONT);
+        }
+        java.nio.ByteBuffer t=java.nio.ByteBuffer.wrap(source).order(java.nio.ByteOrder.BIG_ENDIAN);
+        int count=t.getShort(4)&0xffff, sfntSize=12+count*16;
+        byte[][] data=new byte[count][];
+        int[] lengths=new int[count];int total=44+count*20;
+        for(int i=0;i<count;i++){
+            int at=12+16*i,offset=t.getInt(at+8),length=t.getInt(at+12);
+            lengths[i]=length;sfntSize+=(length+3)&~3;
+            java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+            try(java.util.zip.DeflaterOutputStream zip=new java.util.zip.DeflaterOutputStream(bytes)){
+                zip.write(source,offset,length);
+            }
+            byte[] compressed=bytes.toByteArray();
+            data[i]=compressed.length<length?compressed:java.util.Arrays.copyOfRange(source,offset,offset+length);
+            total+=(data[i].length+3)&~3;
+        }
+        java.nio.ByteBuffer w=java.nio.ByteBuffer.allocate(total).order(java.nio.ByteOrder.BIG_ENDIAN);
+        w.putInt(0x774f4646).putInt(t.getInt(0)).putInt(total).putShort((short)count)
+                .putShort((short)0).putInt(sfntSize);
+        w.position(44);int offset=44+count*20;
+        for(int i=0;i<count;i++){
+            int at=12+16*i;w.putInt(t.getInt(at)).putInt(offset).putInt(data[i].length)
+                    .putInt(lengths[i]).putInt(t.getInt(at+4));
+            offset+=(data[i].length+3)&~3;
+        }
+        offset=44+count*20;
+        for(byte[] table:data){w.position(offset);w.put(table);offset+=(table.length+3)&~3;}
+        return w.array();
+    }
+
+    @Test public void installedWoffConvertsLocallyIntoNativePreview() throws Exception {
+        File dir=directory();
+        try{
+            byte[] fixture=fixtureWoff();
+            assertNotNull(WoffPreview.load(fixture,dir));
+            assertEquals(0,dir.list().length); // Temporary SFNT is deleted.
+            fixture[8]=127;
+            try{WoffPreview.decode(fixture);fail("Invalid length must fail closed");}
+            catch(IOException expected){}
+        }finally{clean(dir);}
+    }
+
     @Test public void cacheUsesEtagAndPreservesLastValidSnapshot() throws Exception {
         File dir=directory();
         try{
@@ -126,6 +173,7 @@ public final class OnlineFontStorageTest {
             assertNull(cache.getFresh("ary",System.currentTimeMillis()));
             assertNull(cache.getFresh("../arya",System.currentTimeMillis()));
             assertNull(cache.getFresh("arya",System.currentTimeMillis()+FontPreviewCache.FRESH_MS+1000));
+            assertNotNull(cache.getCached("arya",System.currentTimeMillis()+FontPreviewCache.FRESH_MS+1000,false));
             assertTrue(new DownloadedFontStore(dir).installed().isEmpty());
         }finally{clean(dir);}
     }
