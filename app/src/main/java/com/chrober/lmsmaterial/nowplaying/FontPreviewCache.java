@@ -18,6 +18,10 @@ final class FontPreviewCache {
     // A cached preview is an optional approximation; installing a font still
     // performs a fresh package preflight. Bound staleness even for frequent use.
     synchronized Typeface getFresh(String id, long now) {
+        return getCached(id, now, true);
+    }
+
+    synchronized Typeface getCached(String id, long now, boolean requireFresh) {
         if(!FontsourceClient.safeId(id))return null;
         File[] files=root.listFiles();
         if(files==null)return null;
@@ -25,7 +29,7 @@ final class FontPreviewCache {
         for(File file:files) {
             long age=now-file.lastModified();
             if(file.isFile() && file.getName().startsWith(id.length()+"-"+id+"--") &&
-                    file.getName().endsWith(".ttf") && age>=0 && age<FRESH_MS &&
+                    file.getName().endsWith(".ttf") && age>=0 && (!requireFresh || age<FRESH_MS) &&
                     (newest==null || file.lastModified()>newest.lastModified()))newest=file;
         }
         if(newest==null)return null;
