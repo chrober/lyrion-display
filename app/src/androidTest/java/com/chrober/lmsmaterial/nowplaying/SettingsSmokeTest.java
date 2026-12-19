@@ -1017,6 +1017,37 @@ public final class SettingsSmokeTest {
                         assertTrue(list.hasFocus());assertEquals(8,list.getSelectedItemPosition());
                         installed.performClick();assertTrue(installed.isSelected());
                         browse.performClick();assertTrue(browse.isSelected());
+                        assertTrue(search.requestFocus());
+                    });
+                    instrumentation.waitForIdleSync();
+                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+                    boolean[] inputActive={false};
+                    for(int i=0;i<100&&!inputActive[0];i++){
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->{
+                            android.view.inputmethod.InputMethodManager ime=
+                                    (android.view.inputmethod.InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE);
+                            inputActive[0]=ime!=null&&ime.isActive(search);
+                        });
+                        if(!inputActive[0])android.os.SystemClock.sleep(50);
+                    }
+                    assertTrue("Side-panel search must connect to the keyboard",inputActive[0]);
+                    if(android.os.Build.VERSION.SDK_INT>=30){
+                        boolean[] keyboardVisible={false};
+                        for(int i=0;i<100&&!keyboardVisible[0];i++){
+                            instrumentation.waitForIdleSync();
+                            scenario.onActivity(a->{
+                                android.view.WindowInsets insets=dialog.getWindow().getDecorView().getRootWindowInsets();
+                                keyboardVisible[0]=insets!=null&&insets.isVisible(android.view.WindowInsets.Type.ime());
+                            });
+                            if(!keyboardVisible[0])android.os.SystemClock.sleep(50);
+                        }
+                        assertTrue("Side-panel search must show the keyboard",keyboardVisible[0]);
+                    }
+                    scenario.onActivity(a->{
+                        try{assertTrue("IME must not switch the layout while search is focused",
+                                fontBrowserField(b,"sideBySide",Boolean.class));}
+                        catch(ReflectiveOperationException e){throw new AssertionError(e);}
                     });
                 }finally{scenario.onActivity(a->dialog.dismiss());}
             }
