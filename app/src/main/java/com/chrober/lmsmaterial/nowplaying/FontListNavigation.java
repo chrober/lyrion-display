@@ -10,6 +10,13 @@ final class FontListNavigation {
     static final String[] CATEGORY_LABELS={"All categories","Sans serif","Serif","Display","Handwriting","Monospace"};
     static final String[] CATEGORY_KEYS={"all","sans-serif","serif","display","handwriting","monospace"};
 
+    // Landscape layouts need enough width for both readable columns.
+    // Use window dimensions, not device type; portrait and narrow windows
+    // always retain the single-column presentation.
+    static boolean sideBySide(int widthDp,int heightDp){
+        return widthDp>=600 && heightDp>0 && heightDp<=600
+                && (long)widthDp*5 >= (long)heightDp*6;
+    }
     static int categoryIndex(String key){
         for(int i=0;i<CATEGORY_KEYS.length;i++)if(CATEGORY_KEYS[i].equals(key))return i;
         return 0;
