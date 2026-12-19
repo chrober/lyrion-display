@@ -60,6 +60,8 @@ final class OnlineFontBrowser {
     private LinearLayout browseControls;
     private String returnFontId;
     private int returnFontTop;
+    private boolean sideBySide;
+    private Boolean appliedSideBySide;
     /** UI-only preferences shared by dialogs in one Activity session. */
     static final class SessionOptions {
         boolean showPreviews;
@@ -115,8 +117,7 @@ final class OnlineFontBrowser {
         LinearLayout content=new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(28),dp(12),dp(28),dp(12));
-        int column=Math.min(activity.getResources().getDisplayMetrics().widthPixels,dp(720));
-        root.addView(content,new android.widget.FrameLayout.LayoutParams(column,-1,android.view.Gravity.TOP|android.view.Gravity.CENTER_HORIZONTAL));
+        root.addView(content,new android.widget.FrameLayout.LayoutParams(-1,-1,android.view.Gravity.TOP|android.view.Gravity.CENTER_HORIZONTAL));
         TextView heading=activity.label("Manage online fonts",28,activity.settingsTextColor(),true);
         content.addView(heading,new LinearLayout.LayoutParams(-1,-2));
         // Controls can scroll independently on short TV displays. The weighted
@@ -124,6 +125,7 @@ final class OnlineFontBrowser {
         // the dialog's footer or outside its viewport.
         android.widget.ScrollView headerScroll=new android.widget.ScrollView(activity){
             @Override protected void onMeasure(int widthSpec,int heightSpec){
+                if(sideBySide){super.onMeasure(widthSpec,heightSpec);return;}
                 int limit=Math.max(dp(96),Math.round(getResources().getDisplayMetrics().heightPixels*0.40f));
                 int mode=View.MeasureSpec.getMode(heightSpec);
                 int size=View.MeasureSpec.getSize(heightSpec);
@@ -199,6 +201,7 @@ final class OnlineFontBrowser {
                 if(focused)restoreListSelection();
             }
         };
+        list.setId(View.generateViewId());
         adapter=newBrowseAdapter();
         list.setAdapter(adapter);
         content.addView(list,new LinearLayout.LayoutParams(-1,0,1));
@@ -207,6 +210,14 @@ final class OnlineFontBrowser {
         actions.addView(refreshButton,new LinearLayout.LayoutParams(0,-2,1));
         actions.addView(closeButton,new LinearLayout.LayoutParams(0,-2,1));
         content.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout listPanel=new LinearLayout(activity);
+        listPanel.setOrientation(LinearLayout.VERTICAL);
+        Runnable reflow=() -> reflowLayout(root,content,headerScroll,heading,listPanel,actions,privacy);
+        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,oright,obottom)->reflow.run());
+        root.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus,newFocus)->{
+            // Avoid reparenting a focused editor while the IME is open.
+            if(oldFocus==search && newFocus!=search)root.post(reflow);
+        });
         dialog=new AlertDialog.Builder(activity).create();
         dialog.show();
         if(dialog.getWindow()!=null){
@@ -324,6 +335,63 @@ final class OnlineFontBrowser {
                                 .setMessage(FontsourceConsent.POLICY_URL).setPositiveButton("Close",null).show();
                     }
                 }).show();
+    }
+
+    private static void detach(View view){
+        if(view.getParent() instanceof android.view.ViewGroup)
+            ((android.view.ViewGroup)view.getParent()).removeView(view);
+    }
+
+    private void reflowLayout(android.widget.FrameLayout root,LinearLayout content,
+            android.widget.ScrollView headerScroll,TextView heading,LinearLayout listPanel,
+            LinearLayout actions,android.widget.Button privacy){
+        if(closed||root.getWidth()<=0||root.getHeight()<=0||search.hasFocus())return;
+        float density=activity.getResources().getDisplayMetrics().density;
+        int widthDp=Math.round(root.getWidth()/density),heightDp=Math.round(root.getHeight()/density);
+        boolean side=FontListNavigation.sideBySide(widthDp,heightDp);
+        int width=Math.min(root.getWidth(),dp(side?1100:720));
+        android.widget.FrameLayout.LayoutParams contentParams=(android.widget.FrameLayout.LayoutParams)content.getLayoutParams();
+        if(contentParams.width!=width){contentParams.width=width;content.setLayoutParams(contentParams);}
+        if(appliedSideBySide!=null && appliedSideBySide==side)return;
+        View focused=root.findFocus();
+        boolean listFocused=list.hasFocus();
+        int position=list.getSelectedItemPosition();
+        View row=list.getSelectedView();
+        int offset=row==null?0:row.getTop()-list.getPaddingTop();
+        sideBySide=side;appliedSideBySide=side;
+        detach(heading);detach(headerScroll);detach(list);detach(actions);detach(listPanel);
+        content.removeAllViews();listPanel.removeAllViews();
+        privacy.setText(side?"Privacy":"Privacy information");
+        int right=side?list.getId():View.NO_ID;
+        privacy.setNextFocusRightId(right);
+        jumpTo.setNextFocusRightId(right);
+        showPreviews.setNextFocusRightId(right);
+        removeSelected.setNextFocusRightId(right);
+        if(side){
+            content.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-1,0.44f);
+            left.rightMargin=dp(16);
+            content.addView(headerScroll,left);
+            listPanel.addView(heading,new LinearLayout.LayoutParams(-1,-2));
+            listPanel.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+            listPanel.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+            content.addView(listPanel,new LinearLayout.LayoutParams(0,-1,0.56f));
+        }else{
+            content.setOrientation(LinearLayout.VERTICAL);
+            content.addView(heading,new LinearLayout.LayoutParams(-1,-2));
+            content.addView(headerScroll,new LinearLayout.LayoutParams(-1,-2));
+            content.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+            content.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        }
+        if(focused!=null)focused.post(() -> {
+            if(!active()||!focused.isAttachedToWindow())return;
+            focused.requestFocus();
+            if(listFocused&&position>=0&&position<visible.size()){
+                int height=row==null?dp(72):row.getHeight();
+                int bounded=Math.max(0,Math.min(offset,Math.max(0,list.getHeight()-height)));
+                list.setSelectionFromTop(position,bounded);
+            }
+        });
     }
 
     private void showSearchKeyboard(){
