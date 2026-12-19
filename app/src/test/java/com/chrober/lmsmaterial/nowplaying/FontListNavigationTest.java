@@ -29,6 +29,16 @@ public final class FontListNavigationTest {
         assertEquals(4,FontListNavigation.firstForInitial(names,"W"));
         assertEquals(-1,FontListNavigation.firstForInitial(names,"Z"));
     }
+    @Test public void compactLandscapeUsesSideControlsOnlyWhenWideEnough(){
+        assertTrue(FontListNavigation.sideBySide(960,540));
+        assertTrue(FontListNavigation.sideBySide(600,360));
+        assertFalse(FontListNavigation.sideBySide(599,360));
+        assertFalse(FontListNavigation.sideBySide(720,650));
+        assertFalse(FontListNavigation.sideBySide(600,550));
+        assertFalse(FontListNavigation.sideBySide(360,640));
+        assertFalse(FontListNavigation.sideBySide(900,0));
+    }
+
     @Test public void categoryKeysAreStable(){
         assertEquals("sans-serif",FontListNavigation.categoryKey(1));
         assertEquals(4,FontListNavigation.categoryIndex("handwriting"));
