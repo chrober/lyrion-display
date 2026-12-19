@@ -29,8 +29,12 @@ with sync_playwright() as playwright:
         assert page.evaluate("window.__lyrionCoverTransition.status") == "active", mode
         assert state[0]["fade"] == mode, (mode, state)
         assert state[1]["fade"] is None and state[2]["fade"] is None, (mode, state)
-        assert state[1]["effect"] and state[2]["effect"], (mode, state)
-        assert state[1]["transform"] != "none", (mode, state)
+        if mode == "sync":
+            assert state[1]["effect"] is None and state[2]["effect"] is None, (mode, state)
+            assert state[1]["transform"] == "none", (mode, state)
+        else:
+            assert state[1]["effect"] and state[2]["effect"], (mode, state)
+            assert state[1]["transform"] != "none", (mode, state)
         assert page.evaluate("!document.querySelector('[data-lyrion-cover-overlay],[data-lyrion-cover-wait]')"), mode
         # Check rendered opacity, not merely the presence of animation markers.
         # The frozen clone previously had inline opacity !important, which
