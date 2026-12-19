@@ -83,7 +83,7 @@ final class OnlineFontBrowser {
     private final Listener listener;
     private AlertDialog dialog;
     private TextView status,countStatus;
-    private AlertDialog consentDialog;
+    private AlertDialog consentDialog,privacyDialog;
     private EditText search;
     private Spinner category;
     private ListView list;
@@ -357,21 +357,46 @@ final class OnlineFontBrowser {
         }catch(java.io.IOException unavailable){return FontsourceConsent.NOTICE;}
     }
 
+    private TextView settingsDialogTitle(String value,String tag){
+        TextView title=activity.label(value,28,activity.settingsTextColor(),true);
+        title.setTag(tag);title.setPadding(dp(28),dp(22),dp(28),dp(8));
+        title.setBackgroundColor(activity.settingsBackgroundColor());
+        return title;
+    }
+
+    private void showSettingsDialog(AlertDialog dialog){
+        dialog.show();
+        if(dialog.getWindow()!=null)dialog.getWindow().setBackgroundDrawable(
+                new android.graphics.drawable.ColorDrawable(activity.settingsBackgroundColor()));
+        TextView message=dialog.findViewById(android.R.id.message);
+        if(message!=null){message.setTextColor(activity.settingsTextColor());message.setTextSize(16);}
+        for(int which:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL,AlertDialog.BUTTON_POSITIVE}){
+            android.widget.Button control=dialog.getButton(which);
+            if(control==null)continue;
+            android.widget.Button styled=activity.button(control.getText().toString());
+            control.setAllCaps(false);control.setTextSize(16);
+            control.setTextColor(styled.getTextColors());control.setBackground(styled.getBackground());
+        }
+    }
+
     private void showPrivacyInformation() {
-        new AlertDialog.Builder(activity).setTitle("Privacy information")
+        privacyDialog=new AlertDialog.Builder(activity)
+                .setCustomTitle(settingsDialogTitle("Privacy information","font-privacy:title"))
                 .setMessage(localPrivacyNotice()+"\n\nPublic privacy notice: "+FontsourceConsent.POLICY_URL)
                 .setPositiveButton("Close",null)
                 .setNeutralButton("Open full notice",(d,w)->{
-                    // Explicit user action opens a separate browser; the app
-                    // itself never fetches the privacy notice in the background.
+                    // Only an explicit user action opens an external browser.
                     try {
                         activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
                                 android.net.Uri.parse(FontsourceConsent.POLICY_URL)));
                     }catch(android.content.ActivityNotFoundException unavailable){
-                        new AlertDialog.Builder(activity).setTitle("Privacy notice")
-                                .setMessage(FontsourceConsent.POLICY_URL).setPositiveButton("Close",null).show();
+                        AlertDialog fallback=new AlertDialog.Builder(activity)
+                                .setCustomTitle(settingsDialogTitle("Privacy notice","font-privacy-fallback:title"))
+                                .setMessage(FontsourceConsent.POLICY_URL).setPositiveButton("Close",null).create();
+                        showSettingsDialog(fallback);
                     }
-                }).show();
+                }).create();
+        showSettingsDialog(privacyDialog);
     }
 
     private static void detach(View view){
@@ -456,10 +481,7 @@ final class OnlineFontBrowser {
 
     private void requestPermission() {
         consent.markSeen();
-        TextView title=activity.label("Online fonts",28,activity.settingsTextColor(),true);
-        title.setTag("font-consent:title");
-        title.setPadding(dp(28),dp(22),dp(28),dp(8));
-        title.setBackgroundColor(activity.settingsBackgroundColor());
+        TextView title=settingsDialogTitle("Online fonts","font-consent:title");
         consentDialog=new AlertDialog.Builder(activity).setCustomTitle(title)
                 .setMessage(FontsourceConsent.NOTICE)
                 .setNegativeButton("Cancel",null)
@@ -473,17 +495,7 @@ final class OnlineFontBrowser {
                     switchTab(false);
                     refresh(false);
                 }).create();
-        consentDialog.show();
-        if(consentDialog.getWindow()!=null)consentDialog.getWindow().setBackgroundDrawable(
-                new android.graphics.drawable.ColorDrawable(activity.settingsBackgroundColor()));
-        TextView message=consentDialog.findViewById(android.R.id.message);
-        if(message!=null){message.setTextColor(activity.settingsTextColor());message.setTextSize(16);}
-        for(int which:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL,AlertDialog.BUTTON_POSITIVE}){
-            android.widget.Button control=consentDialog.getButton(which);
-            android.widget.Button styled=activity.button(control.getText().toString());
-            control.setAllCaps(false);control.setTextSize(16);
-            control.setTextColor(styled.getTextColors());control.setBackground(styled.getBackground());
-        }
+        showSettingsDialog(consentDialog);
     }
 
     private void disableOnline() {
@@ -587,11 +599,12 @@ final class OnlineFontBrowser {
         java.util.Map<String,DownloadedFontStore.Font> local=new java.util.HashMap<>();
         for(DownloadedFontStore.Font f:installed)local.put(f.id,f);
         List<Entry> entries=new ArrayList<>();
+        int bundled=0;
         for(int i=0;i<catalogue.length();i++){
             JSONObject row=catalogue.optJSONObject(i);
             if(row==null)continue;
             String id=row.optString("id"),name=row.optString("family");
-            if(builtIn(id,name))continue;
+            if(builtIn(id,name)){bundled++;continue;}
             boolean saved=local.remove(id)!=null;
             entries.add(new Entry(id,name,row.optString("category"),saved));
         }
@@ -628,7 +641,8 @@ final class OnlineFontBrowser {
                     +(online()?"":" · Online access disabled"));
             updateChecks();
         }else{
-            countStatus.setText(visible.size()+" shown · "+catalogue.length()+" catalogue families");
+            countStatus.setText(visible.size()+" shown · "+catalogue.length()+" catalogue"
+                    +(bundled>0?" · "+bundled+" built in":" families"));
             countStatus.setVisibility(View.VISIBLE);
             schedulePreviews();
         }
