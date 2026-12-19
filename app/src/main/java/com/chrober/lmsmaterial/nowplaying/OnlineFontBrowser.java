@@ -155,6 +155,10 @@ final class OnlineFontBrowser {
         privacyParams.leftMargin=dp(8);
         privacyControls.addView(privacy,privacyParams);
         header.addView(privacyControls,new LinearLayout.LayoutParams(-1,-2));
+        showPreviews=new android.widget.CheckBox(activity);
+        showPreviews.setText("Show previews");activity.styleSettingsCheckbox(showPreviews);
+        showPreviews.setChecked(options.showPreviews);
+        header.addView(showPreviews,spacedRow(4));
         LinearLayout tabs=new LinearLayout(activity);
         browseTab=tab("Browse");
         installedTab=tab("Installed (0)");
@@ -212,10 +216,6 @@ final class OnlineFontBrowser {
         jumpParams.leftMargin=dp(8);
         browseControls.addView(jumpTo,jumpParams);
         header.addView(browseControls,spacedRow(8));
-        showPreviews=new android.widget.CheckBox(activity);
-        showPreviews.setText("Show previews");activity.styleSettingsCheckbox(showPreviews);
-        showPreviews.setChecked(options.showPreviews);
-        header.addView(showPreviews,spacedRow(4));
         installedControls=new LinearLayout(activity);
         selectAll=activity.button("Select all");
         removeSelected=activity.button("Remove selected");
@@ -468,6 +468,7 @@ final class OnlineFontBrowser {
                     if(!active())return;
                     consent.setEnabled(true);
                     session=consent.session();
+                    previewInFlight.clear();previewFailed.clear();incompatible.clear();
                     reflectPermission(true);
                     switchTab(false);
                     refresh(false);
@@ -505,9 +506,11 @@ final class OnlineFontBrowser {
         // Local-only operation, even when the user has not granted permission.
         WORKER.execute(() -> {
             List<DownloadedFontStore.Font> saved=store.installed();
+            FontCatalogueCache.Snapshot offline=cache.load();
             java.util.Map<String,Long> usage=new java.util.HashMap<>();
             for(DownloadedFontStore.Font f:saved)usage.put(f.id,store.size(f.id));
             post(() -> {
+                if(!online()&&offline!=null)catalogue=offline.fonts;
                 installed=saved;sizes.clear();sizes.putAll(usage);
                 filter();
                 if(!consent.enabled()&&installedMode)
@@ -540,10 +543,10 @@ final class OnlineFontBrowser {
     private void setBusy(boolean value) {
         busy=value;
         refreshButton.setEnabled(!value&&!installedMode&&online());
-        browseTab.setEnabled(!value&&installedMode&&online());
+        browseTab.setEnabled(!value&&installedMode);
         installedTab.setEnabled(!value&&!installedMode);
         allowOnline.setEnabled(!localBusy);
-        jumpTo.setEnabled(!installedMode&&!value&&online()&&!visible.isEmpty());
+        jumpTo.setEnabled(!installedMode&&!value&&!visible.isEmpty());
         updateChecks();
         if(!value)schedulePreviews();
         // Keep close available during catalogue refresh, but not during installs.
@@ -618,7 +621,7 @@ final class OnlineFontBrowser {
         adapter.setNotifyOnChange(false);
         adapter.clear();adapter.addAll(labels);adapter.notifyDataSetChanged();
         installedTab.setText("Installed ("+installed.size()+")");
-        jumpTo.setEnabled(!installedMode&&!busy&&online()&&!visible.isEmpty());
+        jumpTo.setEnabled(!installedMode&&!busy&&!visible.isEmpty());
         if(installedMode) {
             countStatus.setVisibility(View.GONE);
             setNotice(installed.size()+" downloaded fonts · "+formatBytes(totalBytes())
@@ -680,6 +683,42 @@ final class OnlineFontBrowser {
         };
     }
 
+    private final class InstalledRow extends LinearLayout implements android.widget.Checkable {
+        final android.widget.CheckedTextView name;
+        final TextView sample;
+        InstalledRow(){
+            super(activity);setOrientation(VERTICAL);
+            name=new android.widget.CheckedTextView(activity);
+            android.content.res.TypedArray indicator=activity.obtainStyledAttributes(new int[]{android.R.attr.listChoiceIndicatorMultiple});
+            try{name.setCheckMarkDrawable(indicator.getDrawable(0));}finally{indicator.recycle();}
+            name.setTextColor(activity.settingsTextColor());name.setTextSize(16);name.setMinHeight(dp(48));
+            name.setPadding(dp(16),dp(8),dp(16),dp(8));
+            sample=new TextView(activity);sample.setId(android.R.id.text2);sample.setTextColor(activity.settingsSecondaryColor());
+            sample.setPadding(dp(16),0,dp(16),dp(8));
+            addView(name,new LinearLayout.LayoutParams(-1,-2));
+            addView(sample,new LinearLayout.LayoutParams(-1,-2));
+        }
+        @Override public void setChecked(boolean value){name.setChecked(value);}
+        @Override public boolean isChecked(){return name.isChecked();}
+        @Override public void toggle(){name.toggle();}
+    }
+    private ArrayAdapter<String> newInstalledAdapter(){
+        return new ArrayAdapter<String>(activity,android.R.layout.simple_list_item_1,new ArrayList<String>()){
+            @Override public View getView(int pos,View recycled,android.view.ViewGroup parent){
+                InstalledRow row=recycled instanceof InstalledRow?(InstalledRow)recycled:new InstalledRow();
+                Entry entry=pos<visible.size()?visible.get(pos):null;
+                row.name.setText(getItem(pos));row.setChecked(entry!=null&&marked.contains(entry.id));
+                row.sample.setVisibility(showPreviews.isChecked()?View.VISIBLE:View.GONE);
+                android.graphics.Typeface face=entry==null?null:previewFaces.get(entry.id);
+                row.sample.setTypeface(face==null?android.graphics.Typeface.DEFAULT:face);
+                row.sample.setTextSize(face==null?14:20);
+                row.sample.setText(face==null?(entry!=null&&previewFailed.contains(entry.id)?"Preview unavailable":"")
+                        :"Music for every moment");
+                return row;
+            }
+        };
+    }
+
     private android.widget.Button tab(String label){
         android.widget.Button button=new android.widget.Button(activity);
         button.setAllCaps(false);button.setText(label);button.setTextSize(16);
@@ -715,27 +754,20 @@ final class OnlineFontBrowser {
     }
 
     private void switchTab(boolean installedOnly) {
-        if(busy||installedMode==installedOnly||(!installedOnly&&!online()))return;
+        if(busy||installedMode==installedOnly)return;
         installedMode=installedOnly;
+        previewFailed.clear();incompatible.clear();
         updateTabs();
         returnFontId=null;
         marked.clear();previewHandler.removeCallbacks(previewTask);
         navigationKey=KeyEvent.KEYCODE_UNKNOWN;consumedNavigationKey=KeyEvent.KEYCODE_UNKNOWN;
         browseControls.setVisibility(installedMode?View.GONE:View.VISIBLE);
-        showPreviews.setVisibility(installedMode?View.GONE:View.VISIBLE);
         installedControls.setVisibility(installedMode?View.VISIBLE:View.GONE);
-        adapter=installedMode?new ArrayAdapter<String>(activity,android.R.layout.simple_list_item_multiple_choice,
-                new ArrayList<String>()){
-            @Override public View getView(int pos,View recycled,android.view.ViewGroup parent){
-                TextView row=(TextView)super.getView(pos,recycled,parent);
-                row.setTextColor(activity.settingsTextColor());
-                return row;
-            }
-        }:newBrowseAdapter();
+        adapter=installedMode?newInstalledAdapter():newBrowseAdapter();
         list.setChoiceMode(installedMode?ListView.CHOICE_MODE_MULTIPLE:ListView.CHOICE_MODE_NONE);
         list.setAdapter(adapter);
         setBusy(false);filter();
-        if(!installedMode)setNotice("");
+        if(!installedMode)setNotice(online()?"":"Online access disabled · showing cached catalogue");
     }
     private void updateChecks() {
         if(!installedMode||list==null)return;
@@ -783,7 +815,7 @@ final class OnlineFontBrowser {
     }
 
     private void chooseInitial(){
-        if(busy||installedMode||!online()||visible.isEmpty())return;
+        if(busy||installedMode||visible.isEmpty())return;
         List<String> letters=FontListNavigation.initials(visibleNames());
         String[] choices=letters.toArray(new String[0]);
         int selected=list.getSelectedItemPosition();
@@ -896,28 +928,33 @@ final class OnlineFontBrowser {
 
     private void schedulePreviews() {
         previewHandler.removeCallbacks(previewTask);
-        if(!closed&&online()&&!installedMode&&!busy&&!scrolling
-                &&navigationKey==KeyEvent.KEYCODE_UNKNOWN&&showPreviews!=null&&showPreviews.isChecked())
+        if(!closed&&!busy&&!scrolling&&navigationKey==KeyEvent.KEYCODE_UNKNOWN
+                &&showPreviews!=null&&showPreviews.isChecked())
             previewHandler.postDelayed(previewTask,200);
     }
     private void loadVisiblePreview() {
-        if(!active()||!online()||installedMode||busy||scrolling
-                ||navigationKey!=KeyEvent.KEYCODE_UNKNOWN||!showPreviews.isChecked())return;
+        if(!active()||busy||scrolling||navigationKey!=KeyEvent.KEYCODE_UNKNOWN||!showPreviews.isChecked())return;
         int first=Math.max(0,list.getFirstVisiblePosition()),last=Math.min(visible.size()-1,list.getLastVisiblePosition());
         for(int i=first;i<=last&&previewInFlight.size()<MAX_PREVIEW_LOADS;i++){
             Entry entry=visible.get(i);
             if(previewFaces.containsKey(entry.id)||previewFailed.contains(entry.id)||
                     incompatible.contains(entry.id)||previewInFlight.contains(entry.id))continue;
             previewInFlight.add(entry.id);
-            loadPreview(entry,session);
+            loadPreview(entry,session,installedMode);
         }
     }
-    private void loadPreview(Entry entry,FontsourceClient.Session request){
+    private void loadPreview(Entry entry,FontsourceClient.Session request,boolean localOnly){
         PREVIEWS.execute(() -> {
             android.graphics.Typeface face=null;boolean unsupported=false;
             try {
-                face=previewCache.getFresh(entry.id,System.currentTimeMillis());
-                if(face==null && !closed) {
+                if(entry.installed){
+                    byte[] woff=store.previewWoff(entry.id);
+                    if(woff!=null)face=WoffPreview.load(woff,activity.getCacheDir());
+                }
+            }catch(Exception invalidLocal){ /* Try an existing preview cache next. */ }
+            try {
+                if(face==null)face=previewCache.getCached(entry.id,System.currentTimeMillis(),request!=null);
+                if(face==null&&!localOnly&&request!=null&&!closed) {
                     DownloadedFontStore.Plan plan=DownloadedFontStore.prepare(entry.id,request);
                     if(!closed)face=previewCache.get(plan,request);
                 }
@@ -925,22 +962,17 @@ final class OnlineFontBrowser {
                 unsupported=e.getMessage()!=null&&e.getMessage().contains("No compatible static");
             }
             final android.graphics.Typeface result=face;final boolean bad=unsupported;
-            postOnline(request,() -> {
+            post(() -> {
+                if(session!=request)return; // A revoked session must not publish or start network work.
                 previewInFlight.remove(entry.id);
                 if(result!=null)previewFaces.put(entry.id,result);
                 else if(bad)incompatible.add(entry.id);else previewFailed.add(entry.id);
-                if(!installedMode){
-                    for(int i=0;i<list.getChildCount();i++){
-                        int position=list.getFirstVisiblePosition()+i;
-                        if(position>=0&&position<visible.size()&&entry.id.equals(visible.get(position).id))
-                            adapter.getView(position,list.getChildAt(i),list);
-                    }
+                for(int i=0;i<list.getChildCount();i++){
+                    int position=list.getFirstVisiblePosition()+i;
+                    if(position>=0&&position<visible.size()&&entry.id.equals(visible.get(position).id))
+                        adapter.getView(position,list.getChildAt(i),list);
                 }
-                // Reevaluate the current viewport: a completed old request
-                // must never enqueue the rest of an obsolete scroll position.
-                if(!closed&&online()&&!installedMode&&!busy&&!scrolling
-                        &&navigationKey==KeyEvent.KEYCODE_UNKNOWN&&showPreviews.isChecked())
-                    previewHandler.post(previewTask);
+                schedulePreviews();
             });
         });
     }
