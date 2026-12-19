@@ -637,7 +637,7 @@ public final class SettingsSmokeTest {
                 String id=String.format(java.util.Locale.ROOT,"navigation-font-%02d",i);
                 String family=String.format(java.util.Locale.ROOT,"Navigation Font %02d",i);
                 fonts.put(new org.json.JSONObject().put("id",id).put("family",family)
-                        .put("type","google").put("category","serif"));
+                        .put("type","google").put("category",i<40?"serif":"display"));
                 if(i<3){
                     java.io.File fontDir=new java.io.File(new java.io.File(dir,"downloaded-fonts"),id);
                     assertTrue(fontDir.mkdirs());
@@ -673,7 +673,8 @@ public final class SettingsSmokeTest {
                 android.app.AlertDialog dialog=fontBrowserField(b,"dialog",android.app.AlertDialog.class);
                 android.widget.ListView list=fontBrowserField(b,"list",android.widget.ListView.class);
                 Button jump=fontBrowserField(b,"jumpTo",Button.class);
-                View category=fontBrowserField(b,"category",View.class);
+                android.widget.Spinner category=fontBrowserField(b,"category",android.widget.Spinner.class);
+                TextView count=fontBrowserField(b,"countStatus",TextView.class);
                 Button installed=fontBrowserField(b,"installedTab",Button.class);
                 Button browse=fontBrowserField(b,"browseTab",Button.class);
                 Button selectAll=fontBrowserField(b,"selectAll",Button.class);
@@ -698,6 +699,21 @@ public final class SettingsSmokeTest {
                     }
                     assertTrue("Fixture catalogue did not load",ready[0]);
                     scenario.onActivity(a->{
+                        assertEquals("80 shown · 80 catalogue families",count.getText().toString());
+                        category.setSelection(2); // Serif
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertEquals("40 shown · 80 catalogue families",count.getText().toString());
+                        search.setText("Navigation Font 0");
+                        assertEquals("10 shown · 80 catalogue families",count.getText().toString());
+                        search.setText("No matching family");
+                        assertEquals("0 shown · 80 catalogue families",count.getText().toString());
+                        search.setText("");category.setSelection(0);
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertEquals("80 shown · 80 catalogue families",count.getText().toString());
                         assertTrue(browse.isSelected());assertFalse(installed.isSelected());
                         int height=Math.round(520*a.getResources().getDisplayMetrics().density);
                         dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,height);
@@ -843,13 +859,17 @@ public final class SettingsSmokeTest {
                     }
                     instrumentation.sendStringSync("music");
                     instrumentation.waitForIdleSync();
-                    scenario.onActivity(a->assertEquals("music",search.getText().toString()));
+                    scenario.onActivity(a->{
+                        assertEquals("music",search.getText().toString());
+                        search.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertTrue("Next must keep the manager open",dialog.isShowing());
+                        assertEquals("Next keeps the search filter","music",search.getText().toString());
+                        assertFalse("Next moves focus away from the editor",search.hasFocus());
+                    });
                     if(android.os.Build.VERSION.SDK_INT>=30){
-                        scenario.onActivity(a->{
-                            android.view.inputmethod.InputMethodManager ime=
-                                    (android.view.inputmethod.InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE);
-                            ime.hideSoftInputFromWindow(search.getWindowToken(),0);
-                        });
                         boolean[] hidden={false};
                         for(int i=0;i<100&&!hidden[0];i++){
                             instrumentation.waitForIdleSync();
@@ -872,6 +892,21 @@ public final class SettingsSmokeTest {
                             if(!shown[0])android.os.SystemClock.sleep(50);
                         }
                         assertTrue("Touch must display the soft keyboard",shown[0]);
+                        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                        boolean[] backHidden={false};
+                        for(int i=0;i<100&&!backHidden[0];i++){
+                            instrumentation.waitForIdleSync();
+                            scenario.onActivity(a->{
+                                android.view.WindowInsets insets=dialog.getWindow().getDecorView().getRootWindowInsets();
+                                backHidden[0]=insets!=null&&!insets.isVisible(android.view.WindowInsets.Type.ime());
+                            });
+                            if(!backHidden[0])android.os.SystemClock.sleep(50);
+                        }
+                        assertTrue("Back must close the keyboard",backHidden[0]);
+                        scenario.onActivity(a->{
+                            assertTrue("Back must leave the manager open",dialog.isShowing());
+                            assertEquals("Back keeps the live filter","music",search.getText().toString());
+                        });
                     }
                 }finally{scenario.onActivity(a->dialog.dismiss());}
             }
@@ -886,6 +921,55 @@ public final class SettingsSmokeTest {
             for(int i=0;i<3;i++)store.remove(String.format(java.util.Locale.ROOT,"navigation-font-%02d",i));
             new java.io.File(dir,"downloaded-fonts").delete();
             dir.delete();
+        }
+    }
+
+    @Test public void fontConsentUsesSettingsStyleWithoutGrantingPermission() throws Exception {
+        Context context=ApplicationProvider.getApplicationContext();
+        android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
+        android.content.SharedPreferences appPrefs=context.getSharedPreferences("material_now_playing",0);
+        boolean hadServer=appPrefs.contains("server"),hadPlayer=appPrefs.contains("player_id");
+        String oldServer=appPrefs.getString("server",null),oldPlayer=appPrefs.getString("player_id",null);
+        java.io.File dir=java.io.File.createTempFile("consent-fonts-","",context.getCacheDir());
+        assertTrue(dir.delete());assertTrue(dir.mkdir());
+        try{
+            prefs.edit().clear().commit();
+            appPrefs.edit().putString("server","127.0.0.1:1").remove("player_id").commit();
+            try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+                OnlineFontBrowser[] browser=new OnlineFontBrowser[1];
+                scenario.onActivity(a->{
+                    browser[0]=new OnlineFontBrowser(a,new DownloadedFontStore(dir),new OnlineFontBrowser.SessionOptions(),new OnlineFontBrowser.Listener(){
+                        @Override public void removed(java.util.List<String> keys){}
+                        @Override public void closed(){}
+                    });browser[0].show();
+                });
+                OnlineFontBrowser b=browser[0];
+                android.app.AlertDialog manager=fontBrowserField(b,"dialog",android.app.AlertDialog.class);
+                android.app.AlertDialog consent=fontBrowserField(b,"consentDialog",android.app.AlertDialog.class);
+                try{
+                    scenario.onActivity(a->{
+                        assertTrue(consent.isShowing());
+                        assertFalse(new FontsourceConsent(a).enabled());
+                        TextView title=consent.getWindow().getDecorView().findViewWithTag("font-consent:title");
+                        TextView message=consent.findViewById(android.R.id.message);
+                        assertNotNull(title);assertNotNull(message);
+                        assertEquals(a.settingsTextColor(),title.getCurrentTextColor());
+                        assertEquals(a.settingsTextColor(),message.getCurrentTextColor());
+                        assertEquals(FontsourceConsent.NOTICE,message.getText().toString());
+                        for(int which:new int[]{android.app.AlertDialog.BUTTON_NEGATIVE,
+                                android.app.AlertDialog.BUTTON_NEUTRAL,android.app.AlertDialog.BUTTON_POSITIVE})
+                            assertTrue(consent.getButton(which).getBackground() instanceof android.graphics.drawable.StateListDrawable);
+                        consent.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
+                        assertTrue(manager.isShowing());assertFalse(new FontsourceConsent(a).enabled());
+                    });
+                }finally{scenario.onActivity(a->manager.dismiss());}
+            }
+        }finally{
+            prefs.edit().clear().commit();
+            android.content.SharedPreferences.Editor restore=appPrefs.edit();
+            if(hadServer)restore.putString("server",oldServer);else restore.remove("server");
+            if(hadPlayer)restore.putString("player_id",oldPlayer);else restore.remove("player_id");
+            restore.commit();dir.delete();
         }
     }
 
@@ -948,6 +1032,7 @@ public final class SettingsSmokeTest {
                 Button jump=fontBrowserField(b,"jumpTo",Button.class);
                 View category=fontBrowserField(b,"category",View.class);
                 View previews=fontBrowserField(b,"showPreviews",View.class);
+                TextView count=fontBrowserField(b,"countStatus",TextView.class);
                 View privacy=fontBrowserField(b,"allowOnline",View.class);
                 Button installed=fontBrowserField(b,"installedTab",Button.class);
                 Button browse=fontBrowserField(b,"browseTab",Button.class);
@@ -968,6 +1053,14 @@ public final class SettingsSmokeTest {
                             assertEquals("Control must not be clipped",control.getHeight(),rect.height());
                             assertTrue("Controls must be to the left of the list",rect.right<=listRect.left);
                         }
+                        assertEquals("20 shown · 20 catalogue families",count.getText().toString());
+                        android.graphics.Rect searchFrame=new android.graphics.Rect(),categoryFrame=new android.graphics.Rect(),jumpRect=new android.graphics.Rect();
+                        assertTrue(((View)search.getParent()).getGlobalVisibleRect(searchFrame));
+                        assertTrue(((View)category.getParent()).getGlobalVisibleRect(categoryFrame));
+                        assertTrue(jump.getGlobalVisibleRect(jumpRect));
+                        int gap=Math.round(8*a.getResources().getDisplayMetrics().density);
+                        assertTrue("Search and category need vertical separation",categoryFrame.top-searchFrame.bottom>=gap-1);
+                        assertTrue("Category and Jump need horizontal separation",jumpRect.left-categoryFrame.right>=gap-1);
                         android.widget.ScrollView header=(android.widget.ScrollView)search.getParent().getParent().getParent();
                         assertFalse("Normal TV controls must fit without scrolling",header.canScrollVertically(1));
                         assertTrue(list.requestFocus());list.setSelectionFromTop(8,0);
