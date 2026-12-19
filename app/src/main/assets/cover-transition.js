@@ -584,7 +584,7 @@
                 }else {
                     var now=node.getBoundingClientRect();
                     old.style.visibility='hidden';
-                    queueMovement(v,node,before.left-now.left,before.top-now.top);
+                    if(textEffect!=='sync')queueMovement(v,node,before.left-now.left,before.top-now.top);
                 }
             }
         }
