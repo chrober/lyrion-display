@@ -615,6 +615,8 @@ public final class SettingsSmokeTest {
         android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
         android.content.SharedPreferences appPrefs=context.getSharedPreferences("material_now_playing",0);
         boolean hadServer=appPrefs.contains("server"),hadPlayer=appPrefs.contains("player_id");
+        boolean hadPreviewText=appPrefs.contains(OnlineFontBrowser.PREVIEW_TEXT_KEY);
+        String previousPreviewText=appPrefs.getString(OnlineFontBrowser.PREVIEW_TEXT_KEY,null);
         String previousServer=appPrefs.getString("server",null),previousPlayer=appPrefs.getString("player_id",null);
         java.io.File cacheFile=new java.io.File(context.getFilesDir(),"fontsource-catalogue.json");
         // Fresh local catalogue and disabled previews: no real provider requests.
@@ -629,7 +631,8 @@ public final class SettingsSmokeTest {
             prefs.edit().clear().commit();
             // Avoid automatic discovery opening a separate asynchronous dialog
             // on top of the keyboard during this interaction test.
-            appPrefs.edit().putString("server","127.0.0.1:1").remove("player_id").commit();
+            appPrefs.edit().putString("server","127.0.0.1:1").remove("player_id")
+                    .remove(OnlineFontBrowser.PREVIEW_TEXT_KEY).commit();
             FontsourceConsent consent=new FontsourceConsent(context);
             consent.setEnabled(true);
             org.json.JSONArray fonts=new org.json.JSONArray();
@@ -970,6 +973,23 @@ public final class SettingsSmokeTest {
                     scenario.onActivity(a->{
                         previews.setChecked(false);assertEquals(View.GONE,previewFrame.getVisibility());
                         previews.setChecked(true);assertEquals("Piano & drums 123",previewText.getText().toString());
+                        OnlineFontBrowser reopened=new OnlineFontBrowser(a,store,new OnlineFontBrowser.SessionOptions(),new OnlineFontBrowser.Listener(){
+                            @Override public void removed(java.util.List<String> keys){}
+                            @Override public void closed(){}
+                        });
+                        try{assertEquals("Piano & drums 123",fontBrowserField(reopened,"options",OnlineFontBrowser.SessionOptions.class).previewText);}
+                        catch(ReflectiveOperationException e){throw new AssertionError(e);}
+                        previewText.setText("");
+                        View row=list.getChildAt(0);
+                        TextView sample=row==null?null:row.findViewById(android.R.id.text2);
+                        assertNotNull(sample);assertEquals(OnlineFontBrowser.DEFAULT_PREVIEW_TEXT,sample.getText().toString());
+                        assertFalse(appPrefs.contains(OnlineFontBrowser.PREVIEW_TEXT_KEY));
+                        OnlineFontBrowser afterClear=new OnlineFontBrowser(a,store,new OnlineFontBrowser.SessionOptions(),new OnlineFontBrowser.Listener(){
+                            @Override public void removed(java.util.List<String> keys){}
+                            @Override public void closed(){}
+                        });
+                        try{assertEquals(OnlineFontBrowser.DEFAULT_PREVIEW_TEXT,fontBrowserField(afterClear,"options",OnlineFontBrowser.SessionOptions.class).previewText);}
+                        catch(ReflectiveOperationException e){throw new AssertionError(e);}
                     });
                 }finally{scenario.onActivity(a->dialog.dismiss());}
             }
@@ -978,6 +998,8 @@ public final class SettingsSmokeTest {
             android.content.SharedPreferences.Editor restore=appPrefs.edit();
             if(hadServer)restore.putString("server",previousServer);else restore.remove("server");
             if(hadPlayer)restore.putString("player_id",previousPlayer);else restore.remove("player_id");
+            if(hadPreviewText)restore.putString(OnlineFontBrowser.PREVIEW_TEXT_KEY,previousPreviewText);
+            else restore.remove(OnlineFontBrowser.PREVIEW_TEXT_KEY);
             restore.commit();
             if(previous==null)cacheFile.delete();
             else try(java.io.FileOutputStream out=new java.io.FileOutputStream(cacheFile)){out.write(previous);}
@@ -1270,8 +1292,6 @@ public final class SettingsSmokeTest {
                 OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
                 assertFalse(options.showPreviews);
                 assertEquals("all",options.category);
-                assertEquals(OnlineFontBrowser.DEFAULT_PREVIEW_TEXT,options.previewText);
-                options.previewText="My sample";
                 options.showPreviews=true;
                 options.setCategory("serif");
             });
@@ -1279,7 +1299,6 @@ public final class SettingsSmokeTest {
             scenario.onActivity(activity->{
                 OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
                 assertTrue(options.showPreviews);
-                assertEquals("My sample",options.previewText);
                 assertEquals("serif",options.category);
             });
         }
@@ -1287,7 +1306,6 @@ public final class SettingsSmokeTest {
             scenario.onActivity(activity->{
                 OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
                 assertFalse(options.showPreviews);
-                assertEquals(OnlineFontBrowser.DEFAULT_PREVIEW_TEXT,options.previewText);
                 assertEquals("all",options.category);
             });
         }
