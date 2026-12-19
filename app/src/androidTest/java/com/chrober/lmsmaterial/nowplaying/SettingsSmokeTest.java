@@ -664,6 +664,9 @@ public final class SettingsSmokeTest {
                     }
                 }
             }
+            // Bundled fonts also appear upstream but must not be offered twice.
+            fonts.put(new org.json.JSONObject().put("id","arya").put("family","Arya")
+                    .put("type","google").put("category","serif"));
             new FontCatalogueCache(context.getFilesDir()).refresh((u,t,l)->
                     new FontsourceClient.Response(200,"navigation-test",
                             fonts.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),
@@ -708,21 +711,21 @@ public final class SettingsSmokeTest {
                     }
                     assertTrue("Fixture catalogue did not load",ready[0]);
                     scenario.onActivity(a->{
-                        assertEquals("80 shown · 80 catalogue families",count.getText().toString());
+                        assertEquals("80 shown · 81 catalogue · 1 built in",count.getText().toString());
                         category.setSelection(2); // Serif
                     });
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
-                        assertEquals("40 shown · 80 catalogue families",count.getText().toString());
+                        assertEquals("40 shown · 81 catalogue · 1 built in",count.getText().toString());
                         search.setText("Navigation Font 0");
-                        assertEquals("10 shown · 80 catalogue families",count.getText().toString());
+                        assertEquals("10 shown · 81 catalogue · 1 built in",count.getText().toString());
                         search.setText("No matching family");
-                        assertEquals("0 shown · 80 catalogue families",count.getText().toString());
+                        assertEquals("0 shown · 81 catalogue · 1 built in",count.getText().toString());
                         search.setText("");category.setSelection(0);
                     });
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
-                        assertEquals("80 shown · 80 catalogue families",count.getText().toString());
+                        assertEquals("80 shown · 81 catalogue · 1 built in",count.getText().toString());
                         assertTrue(browse.isSelected());assertFalse(installed.isSelected());
                         int height=Math.round(520*a.getResources().getDisplayMetrics().density);
                         dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,height);
@@ -1005,6 +1008,24 @@ public final class SettingsSmokeTest {
                         consent.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
                         assertTrue(manager.isShowing());assertFalse(new FontsourceConsent(a).enabled());
                     });
+                    android.widget.CheckBox allow=fontBrowserField(b,"allowOnline",android.widget.CheckBox.class);
+                    scenario.onActivity(a->allow.performClick());
+                    android.app.AlertDialog reopened=fontBrowserField(b,"consentDialog",android.app.AlertDialog.class);
+                    scenario.onActivity(a->reopened.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick());
+                    android.app.AlertDialog privacy=fontBrowserField(b,"privacyDialog",android.app.AlertDialog.class);
+                    scenario.onActivity(a->{
+                        assertTrue(privacy.isShowing());
+                        TextView title=privacy.getWindow().getDecorView().findViewWithTag("font-privacy:title");
+                        TextView message=privacy.findViewById(android.R.id.message);
+                        assertNotNull(title);assertNotNull(message);
+                        assertEquals(a.settingsTextColor(),title.getCurrentTextColor());
+                        assertEquals(a.settingsTextColor(),message.getCurrentTextColor());
+                        assertTrue(message.getText().toString().contains(FontsourceConsent.POLICY_URL));
+                        for(int which:new int[]{android.app.AlertDialog.BUTTON_POSITIVE,android.app.AlertDialog.BUTTON_NEUTRAL})
+                            assertTrue(privacy.getButton(which).getBackground() instanceof android.graphics.drawable.StateListDrawable);
+                        privacy.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+                        assertTrue(manager.isShowing());assertFalse(new FontsourceConsent(a).enabled());
+                    });
                 }finally{scenario.onActivity(a->manager.dismiss());}
             }
         }finally{
@@ -1097,6 +1118,8 @@ public final class SettingsSmokeTest {
                             assertTrue("Controls must be to the left of the list",rect.right<=listRect.left);
                         }
                         assertEquals("20 shown · 20 catalogue families",count.getText().toString());
+                        // Typical full-catalogue counts including the explanation must fit on TV.
+                        count.setText("1982 shown · 1995 catalogue · 13 built in");
                         android.graphics.Rect searchFrame=new android.graphics.Rect(),categoryFrame=new android.graphics.Rect(),jumpRect=new android.graphics.Rect();
                         assertTrue(((View)search.getParent()).getGlobalVisibleRect(searchFrame));
                         assertTrue(((View)category.getParent()).getGlobalVisibleRect(categoryFrame));
