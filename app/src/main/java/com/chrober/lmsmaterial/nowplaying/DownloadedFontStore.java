@@ -162,6 +162,23 @@ final class DownloadedFontStore {
         return null;
     }
 
+    /** Read an installed Latin face locally; never contact the provider. */
+    synchronized byte[] previewWoff(String id) throws IOException {
+        Font font=load(id);if(font==null)return null;
+        JSONObject best=null;int score=Integer.MAX_VALUE;
+        for(int i=0;i<font.faces.length();i++){
+            JSONObject face=font.faces.optJSONObject(i);if(face==null)continue;
+            String range=face.optString("range").toUpperCase(java.util.Locale.ROOT);
+            int rank=(range.contains("U+0000-00FF")||range.contains("U+0-FF")?0:10000)
+                    +Math.abs(face.optInt("weight",400)-400);
+            if(rank<score){score=rank;best=face;}
+        }
+        if(best==null)return null;
+        try(InputStream input=new FileInputStream(new File(new File(root,id),best.optString("woff")))){
+            return FontsourceClient.read(input,FontsourceClient.MAX_FONT);
+        }
+    }
+
     synchronized boolean remove(String id) {
         if(!FontsourceClient.safeId(id)) return false;
         File dir=new File(root,id);
