@@ -1008,10 +1008,12 @@ public final class SettingsSmokeTest {
                         consent.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
                         assertTrue(manager.isShowing());assertFalse(new FontsourceConsent(a).enabled());
                     });
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
                     android.widget.CheckBox allow=fontBrowserField(b,"allowOnline",android.widget.CheckBox.class);
                     scenario.onActivity(a->allow.performClick());
                     android.app.AlertDialog reopened=fontBrowserField(b,"consentDialog",android.app.AlertDialog.class);
                     scenario.onActivity(a->reopened.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick());
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
                     android.app.AlertDialog privacy=fontBrowserField(b,"privacyDialog",android.app.AlertDialog.class);
                     scenario.onActivity(a->{
                         assertTrue(privacy.isShowing());
@@ -1133,6 +1135,8 @@ public final class SettingsSmokeTest {
                     });
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
+                        android.widget.ScrollView header=(android.widget.ScrollView)search.getParent().getParent().getParent();
+                        assertFalse("Full catalogue counts must fit after layout",header.canScrollVertically(1));
                         assertEquals(8,list.getSelectedItemPosition());
                         fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_LEFT);
                         assertTrue("Left must focus Jump to",jump.hasFocus());
