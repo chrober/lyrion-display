@@ -892,9 +892,10 @@ public final class SettingsSmokeTest {
     @Test public void fontManagerShowsSideControlsOnShortLandscape() throws Exception {
         Context context=ApplicationProvider.getApplicationContext();
         android.util.DisplayMetrics metrics=context.getResources().getDisplayMetrics();
-        org.junit.Assume.assumeTrue("Requires a wide, short emulator window",
-                FontListNavigation.sideBySide(Math.round(metrics.widthPixels/metrics.density),
-                        Math.round(metrics.heightPixels/metrics.density)));
+        boolean landscape=FontListNavigation.sideBySide(Math.round(metrics.widthPixels/metrics.density),
+                Math.round(metrics.heightPixels/metrics.density));
+        boolean required="true".equals(InstrumentationRegistry.getArguments().getString("fontLandscapeRequired"));
+        if(!required)org.junit.Assume.assumeTrue("Requires a wide, short emulator window",landscape);
         android.app.Instrumentation instrumentation=InstrumentationRegistry.getInstrumentation();
         android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
         android.content.SharedPreferences appPrefs=context.getSharedPreferences("material_now_playing",0);
@@ -921,6 +922,18 @@ public final class SettingsSmokeTest {
                     true,System.currentTimeMillis());
             instrumentation.setInTouchMode(false);
             try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+                if(required)scenario.onActivity(a->a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+                boolean[] landscapeReady={false};
+                for(int i=0;i<100&&!landscapeReady[0];i++){
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        android.util.DisplayMetrics m=a.getResources().getDisplayMetrics();
+                        landscapeReady[0]=FontListNavigation.sideBySide(Math.round(m.widthPixels/m.density),
+                                Math.round(m.heightPixels/m.density));
+                    });
+                    if(!landscapeReady[0])android.os.SystemClock.sleep(50);
+                }
+                assertTrue("Landscape test requires a wide, short activity",landscapeReady[0]);
                 OnlineFontBrowser[] browser=new OnlineFontBrowser[1];
                 scenario.onActivity(a->{
                     browser[0]=new OnlineFontBrowser(a,new DownloadedFontStore(dir),new OnlineFontBrowser.SessionOptions(),new OnlineFontBrowser.Listener(){
