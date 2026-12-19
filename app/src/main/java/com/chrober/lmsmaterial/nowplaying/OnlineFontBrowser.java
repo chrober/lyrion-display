@@ -348,7 +348,11 @@ final class OnlineFontBrowser {
         if(closed||root.getWidth()<=0||root.getHeight()<=0||search.hasFocus())return;
         float density=activity.getResources().getDisplayMetrics().density;
         int widthDp=Math.round(root.getWidth()/density),heightDp=Math.round(root.getHeight()/density);
-        boolean side=FontListNavigation.sideBySide(widthDp,heightDp);
+        int uiMode=activity.getResources().getConfiguration().uiMode;
+        boolean television=(uiMode & android.content.res.Configuration.UI_MODE_TYPE_MASK)
+                ==android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+                ||activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        boolean side=FontListNavigation.sideBySide(widthDp,heightDp,television);
         int width=Math.min(root.getWidth(),dp(side?1100:720));
         android.widget.FrameLayout.LayoutParams contentParams=(android.widget.FrameLayout.LayoutParams)content.getLayoutParams();
         if(contentParams.width!=width){contentParams.width=width;content.setLayoutParams(contentParams);}
