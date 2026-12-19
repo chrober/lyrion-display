@@ -984,6 +984,37 @@ public final class SettingsSmokeTest {
                     scenario.onActivity(a->{
                         assertTrue("Right returns to the list",list.hasFocus());
                         assertEquals("Returning retains the selected font",8,list.getSelectedItemPosition());
+                        a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                    });
+                    boolean[] stacked={false};
+                    for(int i=0;i<100&&!stacked[0];i++){
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->{
+                            try{stacked[0]=!fontBrowserField(b,"sideBySide",Boolean.class);}
+                            catch(ReflectiveOperationException e){throw new AssertionError(e);}
+                        });
+                        if(!stacked[0])android.os.SystemClock.sleep(50);
+                    }
+                    assertTrue("Portrait must switch to stacked controls",stacked[0]);
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertTrue("List retains focus on rotation",list.hasFocus());
+                        assertEquals("Rotation retains the selected font",8,list.getSelectedItemPosition());
+                        a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+                    });
+                    boolean[] sideAgain={false};
+                    for(int i=0;i<100&&!sideAgain[0];i++){
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->{
+                            try{sideAgain[0]=fontBrowserField(b,"sideBySide",Boolean.class);}
+                            catch(ReflectiveOperationException e){throw new AssertionError(e);}
+                        });
+                        if(!sideAgain[0])android.os.SystemClock.sleep(50);
+                    }
+                    assertTrue("Landscape must restore side controls",sideAgain[0]);
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertTrue(list.hasFocus());assertEquals(8,list.getSelectedItemPosition());
                         installed.performClick();assertTrue(installed.isSelected());
                         browse.performClick();assertTrue(browse.isSelected());
                     });
