@@ -46,6 +46,6 @@ jobs:
             gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -e class 'com.chrober.lmsmaterial.nowplaying.SettingsSmokeTest#fontManagerShowsSideControlsOnShortLandscape' com.chrober.lmsmaterial.nowplaying.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/font-layout-result.txt
+            adb shell am instrument -w -e fontLandscapeRequired true -e class 'com.chrober.lmsmaterial.nowplaying.SettingsSmokeTest#fontManagerShowsSideControlsOnShortLandscape' com.chrober.lmsmaterial.nowplaying.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/font-layout-result.txt
             grep -q 'OK (1 test)' /tmp/font-layout-result.txt
             if grep -q 'INSTRUMENTATION_STATUS_CODE: -4' /tmp/font-layout-result.txt; then echo 'Landscape test was skipped'; exit 1; fi
