@@ -34,6 +34,9 @@ public final class FontListNavigationTest {
         assertTrue(FontListNavigation.sideBySide(600,360));
         assertFalse(FontListNavigation.sideBySide(599,360));
         assertFalse(FontListNavigation.sideBySide(720,650));
+        assertFalse(FontListNavigation.sideBySide(1280,720,false));
+        assertTrue(FontListNavigation.sideBySide(1280,720,true));
+        assertFalse(FontListNavigation.sideBySide(360,640,true));
         assertFalse(FontListNavigation.sideBySide(600,550));
         assertFalse(FontListNavigation.sideBySide(360,640));
         assertFalse(FontListNavigation.sideBySide(900,0));
