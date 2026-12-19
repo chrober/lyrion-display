@@ -692,12 +692,15 @@ public final class SettingsSmokeTest {
                 Button selectAll=fontBrowserField(b,"selectAll",Button.class);
                 Button remove=fontBrowserField(b,"removeSelected",Button.class);
                 android.widget.CheckBox previews=fontBrowserField(b,"showPreviews",android.widget.CheckBox.class);
+                EditText previewText=fontBrowserField(b,"previewText",EditText.class);
+                View previewFrame=fontBrowserField(b,"previewTextFrame",View.class);
                 EditText search=fontBrowserField(b,"search",EditText.class);
                 try{
                     scenario.onActivity(a->{
                         assertEquals("Font search window must permit IME",0,
                                 dialog.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
                         assertTrue("Search must remain a text editor",search.onCheckIsTextEditor());
+                        assertEquals(View.GONE,previewFrame.getVisibility());
                         assertEquals(a.settingsTextColor(),previews.getCurrentTextColor());
                         assertEquals(a.settingsTextColor(),search.getCurrentTextColor());
                         assertTrue(jump.getBackground() instanceof android.graphics.drawable.StateListDrawable);
@@ -925,6 +928,7 @@ public final class SettingsSmokeTest {
                     scenario.onActivity(a->{
                         search.setText("");allow.setChecked(false);
                         assertEquals(View.VISIBLE,previews.getVisibility());previews.setChecked(true);
+                        assertEquals(View.VISIBLE,previewFrame.getVisibility());
                         assertTrue(installed.isSelected());
                     });
                     boolean[] localPreview={false};
@@ -933,11 +937,20 @@ public final class SettingsSmokeTest {
                         scenario.onActivity(a->{
                             View row=list.getChildAt(0);
                             TextView sample=row==null?null:row.findViewById(android.R.id.text2);
-                            localPreview[0]=sample!=null&&"Music for every moment".contentEquals(sample.getText());
+                            localPreview[0]=sample!=null&&OnlineFontBrowser.DEFAULT_PREVIEW_TEXT.contentEquals(sample.getText());
                         });
                         if(!localPreview[0])android.os.SystemClock.sleep(50);
                     }
                     assertTrue("Installed font must preview offline from local WOFF",localPreview[0]);
+                    scenario.onActivity(a->{
+                        assertTrue(previewText.requestFocus());
+                        previewText.setText("Piano & drums 123");
+                        View row=list.getChildAt(0);
+                        TextView sample=row==null?null:row.findViewById(android.R.id.text2);
+                        assertNotNull(sample);assertEquals("Piano & drums 123",sample.getText().toString());
+                        previewText.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                        assertFalse(previewText.hasFocus());
+                    });
                     scenario.onActivity(a->{
                         browse.performClick();assertTrue(browse.isSelected());
                         assertEquals(View.VISIBLE,previews.getVisibility());
@@ -949,11 +962,15 @@ public final class SettingsSmokeTest {
                         scenario.onActivity(a->{
                             View row=list.getChildAt(0);
                             TextView sample=row==null?null:row.findViewById(android.R.id.text2);
-                            cachedPreview[0]=sample!=null&&"Music for every moment".contentEquals(sample.getText());
+                            cachedPreview[0]=sample!=null&&"Piano & drums 123".contentEquals(sample.getText());
                         });
                         if(!cachedPreview[0])android.os.SystemClock.sleep(50);
                     }
                     assertTrue("Cached preview must be available after revoking online access",cachedPreview[0]);
+                    scenario.onActivity(a->{
+                        previews.setChecked(false);assertEquals(View.GONE,previewFrame.getVisibility());
+                        previews.setChecked(true);assertEquals("Piano & drums 123",previewText.getText().toString());
+                    });
                 }finally{scenario.onActivity(a->dialog.dismiss());}
             }
         }finally{
@@ -1097,7 +1114,9 @@ public final class SettingsSmokeTest {
                 EditText search=fontBrowserField(b,"search",EditText.class);
                 Button jump=fontBrowserField(b,"jumpTo",Button.class);
                 View category=fontBrowserField(b,"category",View.class);
-                View previews=fontBrowserField(b,"showPreviews",View.class);
+                android.widget.CheckBox previews=fontBrowserField(b,"showPreviews",android.widget.CheckBox.class);
+                EditText previewText=fontBrowserField(b,"previewText",EditText.class);
+                View previewFrame=fontBrowserField(b,"previewTextFrame",View.class);
                 TextView count=fontBrowserField(b,"countStatus",TextView.class);
                 View privacy=fontBrowserField(b,"allowOnline",View.class);
                 Button installed=fontBrowserField(b,"installedTab",Button.class);
@@ -1137,6 +1156,23 @@ public final class SettingsSmokeTest {
                     scenario.onActivity(a->{
                         android.widget.ScrollView header=(android.widget.ScrollView)search.getParent().getParent().getParent();
                         assertFalse("Full catalogue counts must fit after layout",header.canScrollVertically(1));
+                        previews.setChecked(true);
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        android.widget.ScrollView header=(android.widget.ScrollView)search.getParent().getParent().getParent();
+                        assertTrue("Preview input must be visible",previewFrame.isShown());
+                        android.graphics.Rect field=new android.graphics.Rect(),checkbox=new android.graphics.Rect(),tab=new android.graphics.Rect();
+                        assertTrue(previewText.getGlobalVisibleRect(field));
+                        assertTrue(previews.getGlobalVisibleRect(checkbox));
+                        assertTrue(browse.getGlobalVisibleRect(tab));
+                        assertTrue("Preview field follows checkbox",field.top>=checkbox.bottom);
+                        assertTrue("Preview field precedes tabs",field.bottom<=tab.top);
+                        assertFalse("TV controls must fit with preview input",header.canScrollVertically(1));
+                        previews.setChecked(false);
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
                         assertEquals(8,list.getSelectedItemPosition());
                         fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_LEFT);
                         assertTrue("Left must focus Jump to",jump.hasFocus());
@@ -1234,6 +1270,8 @@ public final class SettingsSmokeTest {
                 OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
                 assertFalse(options.showPreviews);
                 assertEquals("all",options.category);
+                assertEquals(OnlineFontBrowser.DEFAULT_PREVIEW_TEXT,options.previewText);
+                options.previewText="My sample";
                 options.showPreviews=true;
                 options.setCategory("serif");
             });
@@ -1241,6 +1279,7 @@ public final class SettingsSmokeTest {
             scenario.onActivity(activity->{
                 OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
                 assertTrue(options.showPreviews);
+                assertEquals("My sample",options.previewText);
                 assertEquals("serif",options.category);
             });
         }
@@ -1248,6 +1287,7 @@ public final class SettingsSmokeTest {
             scenario.onActivity(activity->{
                 OnlineFontBrowser.SessionOptions options=fontSession(field,activity);
                 assertFalse(options.showPreviews);
+                assertEquals(OnlineFontBrowser.DEFAULT_PREVIEW_TEXT,options.previewText);
                 assertEquals("all",options.category);
             });
         }
