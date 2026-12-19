@@ -889,6 +889,105 @@ public final class SettingsSmokeTest {
         }
     }
 
+    @Test public void fontManagerShowsSideControlsOnShortLandscape() throws Exception {
+        Context context=ApplicationProvider.getApplicationContext();
+        android.util.DisplayMetrics metrics=context.getResources().getDisplayMetrics();
+        org.junit.Assume.assumeTrue("Requires a wide, short emulator window",
+                FontListNavigation.sideBySide(Math.round(metrics.widthPixels/metrics.density),
+                        Math.round(metrics.heightPixels/metrics.density)));
+        android.app.Instrumentation instrumentation=InstrumentationRegistry.getInstrumentation();
+        android.content.SharedPreferences prefs=context.getSharedPreferences("online_font_privacy",0);
+        android.content.SharedPreferences appPrefs=context.getSharedPreferences("material_now_playing",0);
+        boolean hadServer=appPrefs.contains("server"),hadPlayer=appPrefs.contains("player_id");
+        String oldServer=appPrefs.getString("server",null),oldPlayer=appPrefs.getString("player_id",null);
+        java.io.File cacheFile=new java.io.File(context.getFilesDir(),"fontsource-catalogue.json");
+        byte[] previous=null;
+        if(cacheFile.exists())try(java.io.FileInputStream in=new java.io.FileInputStream(cacheFile)){
+            previous=FontsourceClient.read(in,FontsourceClient.MAX_JSON+4096);
+        }
+        java.io.File dir=java.io.File.createTempFile("side-fonts-","",context.getCacheDir());
+        assertTrue(dir.delete());assertTrue(dir.mkdir());
+        try{
+            prefs.edit().clear().commit();
+            appPrefs.edit().putString("server","127.0.0.1:1").remove("player_id").commit();
+            new FontsourceConsent(context).setEnabled(true);
+            org.json.JSONArray fonts=new org.json.JSONArray();
+            for(int i=0;i<20;i++)fonts.put(new org.json.JSONObject()
+                    .put("id",String.format(java.util.Locale.ROOT,"side-test-%02d",i))
+                    .put("family",String.format(java.util.Locale.ROOT,"Side Test %02d",i))
+                    .put("type","google").put("category","serif"));
+            new FontCatalogueCache(context.getFilesDir()).refresh((u,t,l)->
+                    new FontsourceClient.Response(200,"side-test",fonts.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                    true,System.currentTimeMillis());
+            instrumentation.setInTouchMode(false);
+            try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+                OnlineFontBrowser[] browser=new OnlineFontBrowser[1];
+                scenario.onActivity(a->{
+                    browser[0]=new OnlineFontBrowser(a,new DownloadedFontStore(dir),new OnlineFontBrowser.SessionOptions(),new OnlineFontBrowser.Listener(){
+                        @Override public void removed(java.util.List<String> keys){}
+                        @Override public void closed(){}
+                    });browser[0].show();
+                });
+                OnlineFontBrowser b=browser[0];
+                android.app.AlertDialog dialog=fontBrowserField(b,"dialog",android.app.AlertDialog.class);
+                android.widget.ListView list=fontBrowserField(b,"list",android.widget.ListView.class);
+                EditText search=fontBrowserField(b,"search",EditText.class);
+                Button jump=fontBrowserField(b,"jumpTo",Button.class);
+                View category=fontBrowserField(b,"category",View.class);
+                View previews=fontBrowserField(b,"showPreviews",View.class);
+                View privacy=fontBrowserField(b,"allowOnline",View.class);
+                Button installed=fontBrowserField(b,"installedTab",Button.class);
+                Button browse=fontBrowserField(b,"browseTab",Button.class);
+                try{
+                    boolean[] ready={false};
+                    for(int i=0;i<100&&!ready[0];i++){
+                        instrumentation.waitForIdleSync();
+                        scenario.onActivity(a->ready[0]=list.getCount()==20&&jump.isEnabled());
+                        if(!ready[0])android.os.SystemClock.sleep(50);
+                    }
+                    assertTrue("Cached font list must load",ready[0]);
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        android.graphics.Rect listRect=new android.graphics.Rect();assertTrue(list.getGlobalVisibleRect(listRect));
+                        for(View control:new View[]{privacy,browse,installed,search,category,jump,previews}){
+                            android.graphics.Rect rect=new android.graphics.Rect();
+                            assertTrue("Control must be visible",control.getGlobalVisibleRect(rect));
+                            assertEquals("Control must not be clipped",control.getHeight(),rect.height());
+                            assertTrue("Controls must be to the left of the list",rect.right<=listRect.left);
+                        }
+                        android.widget.ScrollView header=(android.widget.ScrollView)search.getParent().getParent().getParent();
+                        assertFalse("Normal TV controls must fit without scrolling",header.canScrollVertically(1));
+                        assertTrue(list.requestFocus());list.setSelectionFromTop(8,0);
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertEquals(8,list.getSelectedItemPosition());
+                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_LEFT);
+                        assertTrue("Left must focus Jump to",jump.hasFocus());
+                    });
+                    instrumentation.waitForIdleSync();
+                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertTrue("Right returns to the list",list.hasFocus());
+                        assertEquals("Returning retains the selected font",8,list.getSelectedItemPosition());
+                        installed.performClick();assertTrue(installed.isSelected());
+                        browse.performClick();assertTrue(browse.isSelected());
+                    });
+                }finally{scenario.onActivity(a->dialog.dismiss());}
+            }
+        }finally{
+            prefs.edit().clear().commit();
+            android.content.SharedPreferences.Editor restore=appPrefs.edit();
+            if(hadServer)restore.putString("server",oldServer);else restore.remove("server");
+            if(hadPlayer)restore.putString("player_id",oldPlayer);else restore.remove("player_id");
+            restore.commit();
+            if(previous==null)cacheFile.delete();
+            else try(java.io.FileOutputStream out=new java.io.FileOutputStream(cacheFile)){out.write(previous);}
+            dir.delete();
+        }
+    }
+
     @Test public void fontBrowserPreferencesSurviveRecreationButNotNewActivitySession() throws Exception {
         java.lang.reflect.Field field=MainActivity.class.getDeclaredField("fontBrowserSession");
         field.setAccessible(true);
