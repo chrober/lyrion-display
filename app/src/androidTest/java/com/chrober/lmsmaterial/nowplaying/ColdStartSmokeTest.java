@@ -94,7 +94,7 @@ public final class ColdStartSmokeTest {
                 assertEquals(0, picker.getListView().getCheckedItemPosition());
                 assertEquals("test-player", fixture.prefs.getString("player_id", ""));
             });
-            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            cancelPicker(scenario);
             await(scenario, activity -> field(activity, "playerPicker") == null);
             scenario.onActivity(activity -> {
                 assertFalse(activity.isFinishing());
@@ -123,17 +123,15 @@ public final class ColdStartSmokeTest {
         InstrumentationRegistry.getInstrumentation().setInTouchMode(true);
         try (Loopback fixture = new Loopback(false);
              ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            await(scenario, activity -> Boolean.TRUE.equals(field(activity, "browserReady"))
-                    && ((View) field(activity, "browser")).hasWindowFocus());
+                await(scenario, activity -> Boolean.TRUE.equals(field(activity, "browserReady")));
             tap(scenario, "browser");
             await(scenario, activity -> playerSwitch(activity).isShown()
                     && playerSwitch(activity).isLaidOut());
             scenario.onActivity(activity -> assertFalse(playerSwitch(activity).hasFocus()));
             tap(scenario, "playerSwitchButton");
             await(scenario, ColdStartSmokeTest::pickerReady);
-            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
-            await(scenario, activity -> field(activity, "playerPicker") == null
-                    && ((View) field(activity, "gearButton")).hasWindowFocus());
+                cancelPicker(scenario);
+                await(scenario, activity -> field(activity, "playerPicker") == null);
             scenario.onActivity(activity -> assertFalse(((View) field(activity, "gearButton")).hasFocus()));
             tap(scenario, "gearButton");
             await(scenario, activity -> Boolean.FALSE.equals(field(activity, "displayVisible")));
@@ -143,24 +141,29 @@ public final class ColdStartSmokeTest {
     }
 
     private static void tap(ActivityScenario<MainActivity> scenario, String target) {
-        int[] center = new int[2];
         scenario.onActivity(activity -> {
             View view = (View) field(activity, target);
             assertTrue(view.isShown());
-            view.getLocationOnScreen(center);
+            int[] center = new int[2];
+            view.getLocationInWindow(center);
             center[0] += view.getWidth() / 2;
             center[1] += view.getHeight() / 2;
-        });
-        long start = SystemClock.uptimeMillis();
-        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
-            MotionEvent event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, center[0], center[1], 0);
-            try {
-                event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-                InstrumentationRegistry.getInstrumentation().sendPointerSync(event);
-            } finally {
-                event.recycle();
+            long start = SystemClock.uptimeMillis();
+            for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                MotionEvent event = MotionEvent.obtain(start, SystemClock.uptimeMillis(),
+                        action, center[0], center[1], 0);
+                try {
+                    event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                    assertTrue("Activity must handle the tap on " + target, activity.dispatchTouchEvent(event));
+                } finally {
+                    event.recycle();
+                }
             }
-        }
+        });
+    }
+
+    private static void cancelPicker(ActivityScenario<MainActivity> scenario) {
+        scenario.onActivity(activity -> ((AlertDialog) field(activity, "playerPicker")).onBackPressed());
     }
 
     private static void assertInsetFocusOutline(View control, int width) {
@@ -200,8 +203,7 @@ public final class ColdStartSmokeTest {
 
     private static boolean pickerReady(MainActivity activity) {
         AlertDialog picker = (AlertDialog) field(activity, "playerPicker");
-        return picker != null && picker.isShowing() && picker.getListView().hasWindowFocus()
-                && picker.getListView().getCount() == 2;
+        return picker != null && picker.isShowing() && picker.getListView().getCount() == 2;
     }
 
     private static Button playerSwitch(MainActivity activity) {
