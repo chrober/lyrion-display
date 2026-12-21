@@ -1,14 +1,23 @@
 package com.chrober.lmsmaterial.nowplaying;
 
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import android.view.View;
 import android.webkit.WebView;
+import android.widget.Button;
+import android.widget.ListView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
@@ -19,7 +28,9 @@ import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 
@@ -28,89 +39,192 @@ import static org.junit.Assert.*;
 public final class ColdStartSmokeTest {
     @Test public void preparedWebViewDoesNotNavigateUntilMaterialProbeSucceeds()
             throws Exception {
-        Context app = ApplicationProvider.getApplicationContext();
-        app.getSharedPreferences("material_now_playing", Context.MODE_PRIVATE)
-                .edit().clear().commit();
+        try (Loopback fixture = new Loopback(true);
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            assertTrue("HTTP preflight should reach loopback test server",
+                    fixture.probeReceived.await(10, TimeUnit.SECONDS));
+            scenario.onActivity(activity -> {
+                WebView prepared = (WebView) field(activity, "browser");
+                assertNotNull("WebView should be prepared while probe is pending", prepared);
+                assertNull("Unverified WebView must not navigate", prepared.getUrl());
+            });
+            assertEquals("Only the native preflight should have requested the server",
+                    1, fixture.requests.get());
+            fixture.releaseProbe.countDown();
+            assertTrue("WebView should navigate after a verified probe response",
+                    fixture.webViewRequest.await(10, TimeUnit.SECONDS));
+        }
+    }
 
-        CountDownLatch probeReceived = new CountDownLatch(1);
-        CountDownLatch releaseProbe = new CountDownLatch(1);
-        CountDownLatch webViewRequest = new CountDownLatch(1);
-        AtomicInteger requests = new AtomicInteger();
-        try (ServerSocket server = new ServerSocket(
-                0, 4, InetAddress.getByName("127.0.0.1"))) {
-            Thread responder = new Thread(() -> {
-                try {
-                    while (!server.isClosed()) {
-                        try (Socket client = server.accept()) {
-                            client.setSoTimeout(5000);
-                            BufferedReader request = new BufferedReader(new InputStreamReader(
-                                    client.getInputStream(), StandardCharsets.US_ASCII));
-                            String line = request.readLine();
-                            if (line == null) continue;
-                            while ((line = request.readLine()) != null && !line.isEmpty()) {
-                                // Drain HTTP request headers before responding.
-                            }
-                            int count = requests.incrementAndGet();
-                            if (count == 1) {
+    @Test public void playerPickerChangesOnlyTheDisplayedPlayer() throws Exception {
+        try (Loopback fixture = new Loopback(false);
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            await(scenario, activity -> Boolean.TRUE.equals(field(activity, "browserReady")));
+            AtomicReference<WebView> original = new AtomicReference<>();
+            scenario.onActivity(activity -> {
+                original.set((WebView) field(activity, "browser"));
+                Button control = playerSwitch(activity);
+                assertNotNull(control);
+                assertFalse("Keep the overlay hidden at rest", control.isShown());
+                press(activity, KeyEvent.KEYCODE_DPAD_UP);
+                assertTrue(control.isShown());
+                assertTrue("The gear retains initial D-pad focus",
+                        ((View) field(activity, "gearButton")).hasFocus());
+                press(activity, KeyEvent.KEYCODE_DPAD_LEFT);
+                assertTrue("Left focuses the player switch", control.hasFocus());
+                press(activity, KeyEvent.KEYCODE_DPAD_CENTER);
+            });
+            await(scenario, ColdStartSmokeTest::pickerReady);
+            scenario.onActivity(activity -> {
+                assertEquals("Living Room", playerSwitch(activity).getText().toString());
+                assertEquals(0, ((AlertDialog) field(activity, "playerPicker"))
+                        .getListView().getCheckedItemPosition());
+                assertEquals("test-player", fixture.prefs.getString("player_id", ""));
+            });
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            await(scenario, activity -> field(activity, "playerPicker") == null);
+            scenario.onActivity(activity -> {
+                assertFalse(activity.isFinishing());
+                assertSame(original.get(), field(activity, "browser"));
+                assertEquals("test-player", fixture.prefs.getString("player_id", ""));
+                assertEquals(fixture.origin, fixture.prefs.getString("server", ""));
+                assertTrue(playerSwitch(activity).performClick());
+            });
+            await(scenario, ColdStartSmokeTest::pickerReady);
+            scenario.onActivity(activity -> {
+                ListView choices = ((AlertDialog) field(activity, "playerPicker")).getListView();
+                assertTrue(choices.performItemClick(null, 1, choices.getItemIdAtPosition(1)));
+                assertSame("Reuse the trusted WebView", original.get(), field(activity, "browser"));
+                assertEquals("Kitchen", playerSwitch(activity).getText().toString());
+                assertEquals("test-second", fixture.prefs.getString("player_id", ""));
+                assertEquals(fixture.origin, fixture.prefs.getString("server", ""));
+                assertFalse(fixture.prefs.getBoolean("show_player_name", true));
+            });
+            assertTrue("Navigate to the selected player", fixture.switchedPlayer.await(10, TimeUnit.SECONDS));
+            scenario.onActivity(activity -> press(activity, KeyEvent.KEYCODE_MENU));
+            await(scenario, activity -> Boolean.FALSE.equals(field(activity, "displayVisible")));
+        }
+    }
+
+    private interface Condition { boolean ready(MainActivity activity); }
+
+    private static void await(ActivityScenario<MainActivity> scenario, Condition condition) {
+        long deadline = SystemClock.uptimeMillis() + 10000;
+        AtomicBoolean ready = new AtomicBoolean();
+        do {
+            scenario.onActivity(activity -> ready.set(condition.ready(activity)));
+            if (ready.get()) return;
+            SystemClock.sleep(25);
+        } while (SystemClock.uptimeMillis() < deadline);
+        fail("Timed out waiting for the Now Playing display or player picker");
+    }
+
+    private static boolean pickerReady(MainActivity activity) {
+        AlertDialog picker = (AlertDialog) field(activity, "playerPicker");
+        return picker != null && picker.isShowing() && picker.getListView().hasWindowFocus()
+                && picker.getListView().getCount() == 2;
+    }
+
+    private static Button playerSwitch(MainActivity activity) {
+        return activity.findViewById(android.R.id.content).findViewWithTag("display:player-switch");
+    }
+
+    private static void press(MainActivity activity, int key) {
+        assertTrue(activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, key)));
+        assertTrue(activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key)));
+    }
+
+    private static Object field(MainActivity activity, String name) {
+        try {
+            Field field = MainActivity.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(activity);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError("Cannot inspect " + name, error);
+        }
+    }
+
+    private static final class Loopback implements AutoCloseable {
+        final ServerSocket server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
+        final String origin = "http://127.0.0.1:" + server.getLocalPort();
+        final CountDownLatch probeReceived = new CountDownLatch(1);
+        final CountDownLatch releaseProbe = new CountDownLatch(1);
+        final CountDownLatch webViewRequest = new CountDownLatch(1);
+        final CountDownLatch switchedPlayer = new CountDownLatch(1);
+        final AtomicInteger requests = new AtomicInteger();
+        final SharedPreferences prefs;
+        final Thread responder;
+
+        Loopback(boolean gateProbe) throws IOException {
+            Context app = ApplicationProvider.getApplicationContext();
+            prefs = app.getSharedPreferences("material_now_playing", Context.MODE_PRIVATE);
+            prefs.edit().clear().putString("server", origin).putString("player_id", "test-player")
+                    .putBoolean("show_player_name", false).commit();
+            if (!gateProbe) releaseProbe.countDown();
+            responder = new Thread(this::serve, "lyrion-qa-probe-server");
+            responder.setDaemon(true);
+            responder.start();
+        }
+
+        private void serve() {
+            try {
+                while (!server.isClosed()) {
+                    try (Socket client = server.accept()) {
+                        client.setSoTimeout(5000);
+                        BufferedReader input = new BufferedReader(new InputStreamReader(
+                                client.getInputStream(), StandardCharsets.US_ASCII));
+                        String request = input.readLine();
+                        if (request == null) continue;
+                        int length = 0;
+                        String line;
+                        while ((line = input.readLine()) != null && !line.isEmpty()) {
+                            if (line.regionMatches(true, 0, "Content-Length:", 0, 15))
+                                length = Integer.parseInt(line.substring(15).trim());
+                        }
+                        if (request.startsWith("POST /jsonrpc.js ")) {
+                            StringBuilder payload = new StringBuilder();
+                            for (int index = 0; index < length; index++) payload.append((char) input.read());
+                            assertTrue("Player lookup must not issue playback commands",
+                                    payload.toString().contains("[\"players\",\"0\",\"100\"]"));
+                            respond(client, "application/json", "{\"result\":{\"players_loop\":["
+                                    + "{\"playerid\":\"test-player\",\"name\":\"Living Room\"},"
+                                    + "{\"playerid\":\"test-second\",\"name\":\"Kitchen\"}]}}");
+                        } else {
+                            if (requests.incrementAndGet() == 1) {
                                 probeReceived.countDown();
                                 if (!releaseProbe.await(20, TimeUnit.SECONDS)) return;
                             } else {
                                 webViewRequest.countDown();
                             }
-                            String body = "<html><body><div id='app'></div>"
-                                    + "<!-- msk--np-only -->"
-                                    + "</body></html>";
-                            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-                            String headers = "HTTP/1.1 200 OK\r\n"
-                                    + "Content-Type: text/html; charset=utf-8\r\n"
-                                    + "Content-Length: " + bytes.length + "\r\n"
-                                    + "Connection: close\r\n\r\n";
-                            OutputStream output = client.getOutputStream();
-                            output.write(headers.getBytes(StandardCharsets.US_ASCII));
-                            output.write(bytes);
-                            output.flush();
+                            if (request.startsWith("GET /material/np-only?player=test-second&"))
+                                switchedPlayer.countDown();
+                            respond(client, "text/html", "<html><body><div id='app'></div>"
+                                    + "<!-- msk--np-only --></body></html>");
                         }
+                    } catch (SocketException disconnected) {
+                        // WebView can close a pending request when leaving the display.
                     }
-                } catch (SocketException closed) {
-                    // The test closes the server in its finally block.
-                } catch (Exception unexpected) {
-                    throw new AssertionError("Loopback server failed", unexpected);
                 }
-            }, "lyrion-qa-probe-server");
-            responder.setDaemon(true);
-            responder.start();
-            try {
-                app.getSharedPreferences("material_now_playing", Context.MODE_PRIVATE)
-                        .edit().putString("server", "http://127.0.0.1:" + server.getLocalPort())
-                        .putString("player_id", "test-player").commit();
-                try (ActivityScenario<MainActivity> scenario =
-                             ActivityScenario.launch(MainActivity.class)) {
-                    assertTrue("HTTP preflight should reach loopback test server",
-                            probeReceived.await(10, TimeUnit.SECONDS));
-                    scenario.onActivity(activity -> {
-                        try {
-                            Field field = MainActivity.class.getDeclaredField("browser");
-                            field.setAccessible(true);
-                            WebView prepared = (WebView) field.get(activity);
-                            assertNotNull("WebView should be prepared while probe is pending",
-                                    prepared);
-                            assertNull("Unverified WebView must not navigate",
-                                    prepared.getUrl());
-                        } catch (ReflectiveOperationException e) {
-                            throw new AssertionError("Cannot inspect WebView", e);
-                        }
-                    });
-                    assertEquals("Only the native preflight should have requested the server",
-                            1, requests.get());
-                    releaseProbe.countDown();
-                    assertTrue("WebView should navigate after a verified probe response",
-                            webViewRequest.await(10, TimeUnit.SECONDS));
-                }
-            } finally {
-                releaseProbe.countDown();
-                server.close();
-                responder.join(2000);
+            } catch (Exception unexpected) {
+                throw new AssertionError("Loopback server failed", unexpected);
             }
+        }
+
+        private static void respond(Socket client, String type, String body) throws IOException {
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            String headers = "HTTP/1.1 200 OK\r\nContent-Type: " + type + "; charset=utf-8\r\n"
+                    + "Content-Length: " + bytes.length + "\r\nConnection: close\r\n\r\n";
+            OutputStream output = client.getOutputStream();
+            output.write(headers.getBytes(StandardCharsets.US_ASCII));
+            output.write(bytes);
+            output.flush();
+        }
+
+        @Override public void close() throws Exception {
+            releaseProbe.countDown();
+            server.close();
+            responder.join(2000);
+            prefs.edit().clear().commit();
         }
     }
 }

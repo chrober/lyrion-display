@@ -89,13 +89,15 @@ Display and appearance options are saved as soon as you change them, but take ef
 
 The display is intentionally **view-only**. Playback remains controlled through your usual Lyrion clients.
 
-### Opening the settings again
+### Now Playing controls
 
-| Device/input | Action |
-| --- | --- |
-| Fire TV / Android TV remote | Press **Menu** to open settings, or use the **D-pad** to reveal the gear and **OK** to select it. |
-| Touchscreen | Tap the screen to reveal the gear, then tap it. |
-| Mouse or trackpad | Move the pointer to reveal the gear, then click it. |
+| Device/input | Open settings | Switch player |
+| --- | --- | --- |
+| Fire TV / Android TV remote | Press **Menu**, or reveal the controls with the **D-pad** and select the gear with **OK**. | Press **Left** to focus the player name and switch icon, then press **OK**. |
+| Touchscreen | Tap the screen to reveal the controls, then tap the gear. | Tap the screen to reveal the controls, then tap the player name and switch icon. |
+| Mouse or trackpad | Move the pointer to reveal the controls, then click the gear. | Move the pointer to reveal the controls, then click the player name and switch icon. |
+
+The picker marks the current player and lists players on the configured server. Selecting another player changes only the display, not playback or synchronization. **Back** closes the picker without switching.
 
 ## How it works
 

@@ -12,6 +12,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.hardware.display.DisplayManager;
@@ -50,12 +51,14 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /** Native, view-only wrapper for Material Skin's /material/np-only endpoint. */
@@ -131,7 +134,15 @@ public final class MainActivity extends Activity {
     private boolean visualReadyPending;
     private boolean optionsEvaluationPending;
     private long optionsEvaluationSerial;
+    private LinearLayout displayControls;
     private ImageButton gearButton;
+    private Button playerSwitchButton;
+    private AlertDialog playerPicker;
+    private List<LyrionPlayers.Player> displayPlayers = Collections.emptyList();
+    private String displayPlayersServer;
+    private int playerLookupSerial = -1;
+    private boolean playerLookupPending;
+    private String playerLookupError;
     private EditText serverInput;
     private Spinner playerSpinner;
     private TextView playerStatus;
@@ -290,11 +301,7 @@ public final class MainActivity extends Activity {
     private void showSettings(String error) {
         resolveThemePalette();
         requestSerial++;
-        handler.removeCallbacks(hideGear);
-        if (gearButton != null) {
-            gearButton.animate().cancel();
-            gearButton.setVisibility(View.GONE);
-        }
+        hideDisplayControls();
         displayVisible = false;
         invalidateVisualReady();
         // Any pending cold-start trace is no longer relevant after entering Settings.
@@ -1063,7 +1070,7 @@ public final class MainActivity extends Activity {
         requestSerial++;
         displayVisible = true;
         invalidateVisualReady();
-        handler.removeCallbacks(hideGear);
+        hideDisplayControls();
         setFullscreen(true);
         updateWakeFlag();
         scheduleDisplayDiagnostics(2500);
@@ -1086,10 +1093,7 @@ public final class MainActivity extends Activity {
             displayRoot.setBackgroundColor(BG);
             displayLoading.setBackgroundColor(BG);
             browser.setBackgroundColor(BG);
-            if (gearButton != null) {
-                gearButton.animate().cancel();
-                gearButton.setVisibility(View.GONE);
-            }
+            updatePlayerSwitchLabel();
             setContentView(displayRoot);
             if (action == NowPlayingReturnPolicy.Action.REUSE) {
                 displayLoading.setVisibility(View.GONE);
@@ -1285,29 +1289,37 @@ public final class MainActivity extends Activity {
 
         gearButton = new ImageButton(this);
         gearButton.setImageResource(R.drawable.ic_gear);
-        // The overlay always sits on a dark pill above the Material Skin page.
         gearButton.setColorFilter(Color.WHITE);
         gearButton.setContentDescription(getString(R.string.open_settings));
-        gearButton.setFocusable(true);
-        gearButton.setClickable(true);
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(Color.argb(192, 12, 17, 24));
-        shape.setCornerRadius(dp(29));
-        gearButton.setBackground(shape);
-        gearButton.setAlpha(0f);
-        gearButton.setScaleX(0.94f);
-        gearButton.setScaleY(0.94f);
-        gearButton.setTranslationY(-dp(8));
-        gearButton.setVisibility(View.GONE);
+        styleDisplayControl(gearButton);
         gearButton.setOnClickListener(v -> openSettingsFromDisplay());
-        gearButton.setOnFocusChangeListener((v, focused) -> {
-            shape.setStroke(focused ? dp(2) : 0, ACCENT);
-            if (focused) revealGear();
-        });
-        FrameLayout.LayoutParams gearParams = new FrameLayout.LayoutParams(
-                dp(56), dp(56), Gravity.TOP | Gravity.END);
-        gearParams.setMargins(0, dp(22), dp(22), 0);
-        root.addView(gearButton, gearParams);
+
+        playerSwitchButton = new Button(this);
+        playerSwitchButton.setTag("display:player-switch");
+        playerSwitchButton.setAllCaps(false);
+        playerSwitchButton.setSingleLine(true);
+        playerSwitchButton.setEllipsize(TextUtils.TruncateAt.END);
+        playerSwitchButton.setMaxWidth(dp(196));
+        playerSwitchButton.setTextSize(16);
+        playerSwitchButton.setTextColor(Color.WHITE);
+        playerSwitchButton.setPaddingRelative(dp(16), 0, dp(16), 0);
+        Drawable switchIcon = getDrawable(R.drawable.ic_switch_player);
+        switchIcon.setBounds(0, 0, dp(20), dp(20));
+        playerSwitchButton.setCompoundDrawablesRelative(null, null, switchIcon, null);
+        playerSwitchButton.setCompoundDrawablePadding(dp(8));
+        updatePlayerSwitchLabel();
+        styleDisplayControl(playerSwitchButton);
+        playerSwitchButton.setOnClickListener(v -> showPlayerPicker());
+
+        displayControls = new LinearLayout(this);
+        displayControls.setVisibility(View.GONE);
+        displayControls.addView(playerSwitchButton, new LinearLayout.LayoutParams(-2, dp(56)));
+        LinearLayout.LayoutParams gearParams = new LinearLayout.LayoutParams(dp(56), dp(56));
+        gearParams.setMarginStart(dp(8));
+        displayControls.addView(gearButton, gearParams);
+        FrameLayout.LayoutParams controlsParams = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        controlsParams.setMargins(dp(22), dp(22), dp(22), 0);
+        root.addView(displayControls, controlsParams);
         // Deliberately do NOT load the page here: the probe callback is the
         // single gate that authorizes navigation to the trusted Lyrion URL.
     }
@@ -1459,6 +1471,7 @@ public final class MainActivity extends Activity {
         // Optional enhancement: never make startup readiness depend on artwork.
         CoverTransition.configure(this, view, backgroundTransitionMode(), trackTextTransitionMode(), coverTransitionMode(), transitionDuration(),
                 prefs.getBoolean(KEY_ANIMATE_TRACK_CHANGES, true));
+        if (!TextUtils.equals(browserServer, displayPlayersServer)) loadDisplayPlayers(false);
     }
 
     private void materialProbeFailed(MaterialSkinProbe.Result result) {
@@ -1499,6 +1512,7 @@ public final class MainActivity extends Activity {
         // verified reuse candidate. Retry/Settings must take the guarded path.
         browserReady = false;
         displayVisible = false;
+        hideDisplayControls();
         invalidateVisualReady();
         if (startupTimings != null) {
             Log.i(STARTUP_LOG_TAG, startupTimings.report(
@@ -1532,9 +1546,9 @@ public final class MainActivity extends Activity {
 
     /** Fast, softly decelerating fade-in; slower, unobtrusive fade-out. */
     private void revealGear() {
-        if (!displayVisible || gearButton == null) return;
+        if (!displayVisible || displayControls == null) return;
         handler.removeCallbacks(hideGear);
-        ImageButton gear = gearButton;
+        LinearLayout gear = displayControls;
         boolean hidden = gear.getVisibility() != View.VISIBLE;
         gear.animate().cancel();
         if (hidden) {
@@ -1547,11 +1561,12 @@ public final class MainActivity extends Activity {
         gear.animate().alpha(0.94f).translationY(0f).scaleX(1f).scaleY(1f)
                 .setDuration(GEAR_FADE_IN_MS)
                 .setInterpolator(new DecelerateInterpolator(1.7f)).start();
-        handler.postDelayed(hideGear, GEAR_VISIBLE_MS);
+        if (playerPicker == null) handler.postDelayed(hideGear, GEAR_VISIBLE_MS);
+        loadDisplayPlayers(false);
     }
 
     private void fadeGearOut() {
-        ImageButton gear = gearButton;
+        LinearLayout gear = displayControls;
         if (gear == null || gear.getVisibility() != View.VISIBLE) return;
         gear.animate().cancel();
         gear.animate().alpha(0f).translationY(-dp(6))
@@ -1559,9 +1574,141 @@ public final class MainActivity extends Activity {
                 .setDuration(GEAR_FADE_OUT_MS)
                 .setInterpolator(new AccelerateDecelerateInterpolator())
                 .withEndAction(() -> {
-                    if (gearButton == gear && gear.getAlpha() < 0.01f)
+                    if (displayControls == gear && gear.getAlpha() < 0.01f)
                         gear.setVisibility(View.GONE);
                 }).start();
+    }
+
+    private void styleDisplayControl(View control) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(Color.argb(192, 12, 17, 24));
+        shape.setCornerRadius(dp(29));
+        control.setBackground(shape);
+        control.setFocusable(true);
+        control.setFocusableInTouchMode(true);
+        control.setOnFocusChangeListener((view, focused) -> {
+            shape.setStroke(focused ? dp(2) : 0, ACCENT);
+            if (focused) revealGear();
+        });
+    }
+
+    private void hideDisplayControls() {
+        handler.removeCallbacks(hideGear);
+        if (displayControls != null) {
+            displayControls.animate().cancel();
+            displayControls.setVisibility(View.GONE);
+        }
+        if (playerPicker != null) {
+            AlertDialog picker = playerPicker;
+            playerPicker = null;
+            picker.dismiss();
+        }
+    }
+
+    private void updatePlayerSwitchLabel() {
+        if (playerSwitchButton == null) return;
+        String playerId = prefs.getString(KEY_PLAYER, "");
+        List<LyrionPlayers.Player> options = TextUtils.equals(browserServer, displayPlayersServer)
+                ? displayPlayers : TextUtils.equals(browserServer, playersLoadedServer)
+                    ? playerOptions : Collections.emptyList();
+        for (LyrionPlayers.Player player : options) {
+            if (player.id.equals(playerId) && !player.name.isEmpty() && !player.name.equals(player.id)) {
+                playerSwitchButton.setText(player.name);
+                playerSwitchButton.setContentDescription("Switch player: " + player.name);
+                return;
+            }
+        }
+        playerSwitchButton.setText("Players");
+        playerSwitchButton.setContentDescription("Switch player");
+    }
+
+    private void loadDisplayPlayers(boolean refresh) {
+        String server = browserServer;
+        if (server == null || !displayVisible) return;
+        int serial = requestSerial;
+        if (playerLookupSerial == serial && (playerLookupPending || !refresh)) return;
+        playerLookupSerial = serial;
+        playerLookupPending = true;
+        playerLookupError = null;
+        updatePlayerPicker();
+        LyrionPlayers.fetch(server, (players, error) -> {
+            if (isFinishing() || isDestroyed() || !displayVisible || serial != requestSerial
+                    || !server.equals(browserServer)) return;
+            playerLookupPending = false;
+            playerLookupError = error;
+            if (error == null) {
+                displayPlayersServer = server;
+                displayPlayers = players;
+                updatePlayerSwitchLabel();
+            }
+            updatePlayerPicker();
+        });
+    }
+
+    private void showPlayerPicker() {
+        if (!displayVisible || browserServer == null || playerPicker != null) return;
+        handler.removeCallbacks(hideGear);
+        AlertDialog picker = new AlertDialog.Builder(this).setTitle("Switch player")
+                .setSingleChoiceItems(new String[0], -1, null)
+                .setNegativeButton(android.R.string.cancel, null).create();
+        playerPicker = picker;
+        picker.setOnKeyListener((dialog, key, event) -> {
+            if (key != KeyEvent.KEYCODE_MENU) return false;
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                picker.dismiss();
+                openSettingsFromDisplay();
+            }
+            return true;
+        });
+        picker.setOnDismissListener(dialog -> {
+            if (playerPicker != picker) return;
+            playerPicker = null;
+            if (displayVisible && displayControls != null && displayControls.isShown()) revealGear();
+        });
+        picker.show();
+        loadDisplayPlayers(true);
+        updatePlayerPicker();
+    }
+
+    private void updatePlayerPicker() {
+        AlertDialog picker = playerPicker;
+        if (picker == null || !picker.isShowing()) return;
+        ListView choices = picker.getListView();
+        if (playerLookupPending || playerLookupError != null || displayPlayers.isEmpty()) {
+            picker.setTitle(playerLookupPending ? "Loading players…" : playerLookupError != null
+                    ? "Could not load players" : "No players available");
+                choices.setOnItemClickListener(null);
+            choices.setAdapter(null);
+            return;
+        }
+        picker.setTitle("Switch player");
+        String activePlayer = prefs.getString(KEY_PLAYER, "");
+        List<LyrionPlayers.Player> options = displayPlayers;
+        int selected = -1;
+        List<String> names = new ArrayList<>();
+        for (LyrionPlayers.Player player : options) {
+            if (player.id.equals(activePlayer)) selected = names.size();
+            names.add(player.toString());
+        }
+        choices.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_single_choice, names));
+        choices.clearChoices();
+        if (selected >= 0) {
+            choices.setItemChecked(selected, true);
+            choices.setSelection(selected);
+        }
+        String server = browserServer;
+        int serial = requestSerial;
+        choices.setOnItemClickListener((parent, view, position, id) -> {
+            if (playerPicker != picker || !picker.isShowing() || !displayVisible || serial != requestSerial
+                || !TextUtils.equals(server, ServerAddress.normalize(prefs.getString(KEY_SERVER, "")))
+                || !activePlayer.equals(prefs.getString(KEY_PLAYER, ""))) return;
+            String nextPlayer = options.get(position).id;
+            picker.dismiss();
+            if (nextPlayer.equals(activePlayer)) return;
+            prefs.edit().putString(KEY_PLAYER, nextPlayer).apply();
+            showDisplay();
+        });
+        choices.requestFocus();
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -1575,19 +1722,25 @@ public final class MainActivity extends Activity {
         if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
                 || code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
             if (down && event.getRepeatCount() == 0) {
+                boolean wasVisible = displayControls != null && displayControls.isShown();
                 revealGear();
-                gearButton.requestFocus();
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT && playerSwitchButton != null)
+                    playerSwitchButton.requestFocus();
+                else if (gearButton != null && (!wasVisible || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                        || (!gearButton.hasFocus() && !playerSwitchButton.hasFocus())))
+                    gearButton.requestFocus();
             }
             return true;
         }
         if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
                 || code == KeyEvent.KEYCODE_BUTTON_A) {
             if (down && event.getRepeatCount() == 0) {
-                if (gearButton != null && gearButton.getVisibility() == View.VISIBLE) {
-                    openSettingsFromDisplay();
+                if (displayControls != null && displayControls.getVisibility() == View.VISIBLE) {
+                    if (playerSwitchButton.hasFocus()) showPlayerPicker();
+                    else openSettingsFromDisplay();
                 } else {
                     revealGear();
-                    gearButton.requestFocus();
+                    if (gearButton != null) gearButton.requestFocus();
                 }
             }
             return true;
@@ -1601,8 +1754,9 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        boolean handled = super.dispatchTouchEvent(event);
         if (displayVisible && event.getActionMasked() == MotionEvent.ACTION_DOWN) revealGear();
-        return super.dispatchTouchEvent(event);
+        return handled;
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
@@ -1630,7 +1784,10 @@ public final class MainActivity extends Activity {
         appliedOptionsScript = null;
         displayRoot = null;
         displayLoading = null;
+        hideDisplayControls();
+        displayControls = null;
         gearButton = null;
+        playerSwitchButton = null;
         if (old == null) return;
         old.stopLoading();
         old.setWebViewClient(null);
