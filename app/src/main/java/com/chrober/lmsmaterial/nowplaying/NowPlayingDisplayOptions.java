@@ -37,9 +37,11 @@ final class NowPlayingDisplayOptions {
             boolean showTechnicalInfo, boolean showPlaylistPosition, boolean showClock,
             boolean showPlayerName, boolean showTrackNumber, boolean showBackgroundImage,
             boolean showArtistContext, String displayFont, String onlineFontCss) {
+        StringBuilder fontCss = new StringBuilder();
+        DisplayFonts.appendCss(fontCss, displayFont);
+        fontCss.append(onlineFontCss);
+        String fontSetup = fontCss.length() == 0 ? "" : startupFontScript(fontCss.toString());
         StringBuilder css = new StringBuilder();
-        DisplayFonts.appendCss(css, displayFont);
-        css.append(onlineFontCss);
         if (!showProgress) {
             // Hide progress independently of the technical/queue row.
             // Reclaim its reserved space only on the expanded Now Playing page.
@@ -137,9 +139,46 @@ final class NowPlayingDisplayOptions {
                 "var style=document.getElementById('lyrion-display-options');" +
                 "if(!style){style=document.createElement('style');" +
                 "style.id='lyrion-display-options';document.head.appendChild(style);}" +
+                "style.__lyrionFontReady=null;document.documentElement.removeAttribute('data-lyrion-font-pending');" +
                 "style.textContent='" + css + "';" +
+                fontSetup +
                 clockSetup +
                 "return 'ready';}catch(e){return 'missing';}})()";
+    }
+
+    private static String startupFontScript(String fontCss) {
+        return "(function(){" +
+                "if(!document.fonts||typeof document.fonts.load!=='function'||typeof Promise!=='function')return;" +
+                "var base=style.textContent,root=document.documentElement;" +
+                "var pending='data-lyrion-font-pending';" +
+                "function finish(loaded){" +
+                "if(style.__lyrionFontReady!==finish)return;" +
+                "style.__lyrionFontReady=null;clearTimeout(timeout);" +
+                "if(!loaded)style.textContent=base;root.removeAttribute(pending);" +
+                "}" +
+                "style.__lyrionFontReady=finish;" +
+                "var timeout=setTimeout(function(){finish(false);},2500);" +
+                "root.setAttribute(pending,'');style.textContent=base+'" + fontCss + "'" +
+                "+'html[data-lyrion-font-pending] #np-track-info{visibility:hidden!important;}';" +
+                "function loadTrackFont(){" +
+                "if(style.__lyrionFontReady!==finish)return;" +
+                "try{" +
+                "var info=document.getElementById('np-track-info');" +
+                "if(!info){requestAnimationFrame(loadTrackFont);return;}" +
+                "var family=getComputedStyle(info).fontFamily.split(',')[0];" +
+                "var texts={},walk=document.createTreeWalker(info,NodeFilter.SHOW_TEXT,null,false),node;" +
+                "while((node=walk.nextNode())){" +
+                "var text=node.nodeValue.trim();if(!text)continue;" +
+                "var metrics=getComputedStyle(node.parentElement);" +
+                "if(metrics.fontFamily.split(',')[0]!==family)continue;" +
+                "var weight=metrics.fontWeight;texts[weight]=(texts[weight]||'')+text;" +
+                "}" +
+                "var loads=Object.keys(texts).map(function(weight){" +
+                "return document.fonts.load(weight+' 16px '+family,texts[weight]);});" +
+                "if(!loads.length){requestAnimationFrame(loadTrackFont);return;}" +
+                "Promise.all(loads).then(function(){finish(true);},function(){finish(false);});" +
+                "}catch(e){finish(false);}" +
+                "}loadTrackFont();})();";
     }
 
     /**

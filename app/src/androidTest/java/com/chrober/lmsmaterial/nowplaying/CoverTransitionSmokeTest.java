@@ -1142,6 +1142,51 @@ public final class CoverTransitionSmokeTest {
             }
         }
     }
+    private static final String TRACK_VISIBILITY =
+            "getComputedStyle(document.getElementById('np-track-info')).visibility";
+    private static final String CUSTOM_TRACK_FONT =
+            "getComputedStyle(document.querySelector('.np-title')).fontFamily.indexOf('LyrionDisplay-arya')!==-1";
+
+    private static void startWithDelayedFont(Fixture fixture) throws Exception {
+        String setup = "(function(){var settings={colorUsage:'0',techInfo:'false',nowPlayingClock:'false',"
+                + "nowPlayingTrackNum:'false',nowPlayingBackdrop:'true',nowPlayingContext:'true'};"
+                + "Object.keys(settings).forEach(function(key){localStorage.setItem('lms-material::'+key,settings[key]);});"
+                + "var fonts=document.fonts,load=fonts.load.bind(fonts);"
+                + "var gate=new Promise(function(resolve){window.releaseStartupFont=resolve;});"
+                + "fonts.load=function(font,text){window.startupFontRequested=true;"
+                + "return Promise.all([load(font,text),gate]).then(function(results){"
+                + "window.startupFontLoaded=results[0].some(function(face){return face.status==='loaded';});"
+                + "return results[0];});};})()";
+        fixture.eval(setup);
+        assertEquals("\"ready\"", fixture.eval(NowPlayingDisplayOptions.script(0, true, false,
+                true, false, false, false, true, true, "arya")));
+    }
+
+    @Test public void startupTextWaitsForChosenFontWithoutHidingOtherTrackElements() throws Exception {
+        try (Fixture fixture = new Fixture("6.5.1", true)) {
+            startWithDelayedFont(fixture);
+            fixture.await("window.startupFontRequested", "true");
+            assertEquals("\"hidden\"", fixture.eval(TRACK_VISIBILITY));
+            assertEquals("true", fixture.eval("['.np-cover','#pos-slider'].every(function(selector){"
+                    + "return getComputedStyle(document.querySelector(selector)).visibility==='visible';})"));
+            fixture.eval("window.releaseStartupFont()");
+            fixture.await(TRACK_VISIBILITY, "\"visible\"");
+            assertEquals("true", fixture.eval("window.startupFontLoaded && " + CUSTOM_TRACK_FONT));
+        }
+    }
+
+    @Test public void startupFontTimeoutKeepsNativeTypographyEvenAfterLateLoad() throws Exception {
+        try (Fixture fixture = new Fixture("6.5.1", true)) {
+            startWithDelayedFont(fixture);
+            fixture.await("window.startupFontRequested", "true");
+            fixture.await(TRACK_VISIBILITY, "\"visible\"", 5000);
+            assertEquals("false", fixture.eval(CUSTOM_TRACK_FONT));
+            fixture.eval("window.releaseStartupFont()");
+            fixture.await("window.startupFontLoaded", "true");
+            assertEquals("false", fixture.eval(CUSTOM_TRACK_FONT));
+        }
+    }
+
     @Test public void bundledFontsLoadInActualWebViewAndKeepNativeTransitionContract() throws Exception {
         try (Fixture f = new Fixture("6.5.1", true)) {
             for (int i = 1; i < DisplayFonts.KEYS.length; i++) {
