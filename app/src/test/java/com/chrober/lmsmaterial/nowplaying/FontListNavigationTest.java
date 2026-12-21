@@ -29,17 +29,23 @@ public final class FontListNavigationTest {
         assertEquals(4,FontListNavigation.firstForInitial(names,"W"));
         assertEquals(-1,FontListNavigation.firstForInitial(names,"Z"));
     }
-    @Test public void compactLandscapeUsesSideControlsOnlyWhenWideEnough(){
+    @Test public void wideWindowsUseSideControlsWithoutAHeightLimit(){
         assertTrue(FontListNavigation.sideBySide(960,540));
-        assertTrue(FontListNavigation.sideBySide(600,360));
-        assertFalse(FontListNavigation.sideBySide(599,360));
-        assertFalse(FontListNavigation.sideBySide(720,650));
-        assertFalse(FontListNavigation.sideBySide(1280,720,false));
-        assertTrue(FontListNavigation.sideBySide(1280,720,true));
-        assertFalse(FontListNavigation.sideBySide(360,640,true));
-        assertFalse(FontListNavigation.sideBySide(600,550));
-        assertFalse(FontListNavigation.sideBySide(360,640));
+        assertTrue(FontListNavigation.sideBySide(1280,776));
+        assertTrue(FontListNavigation.sideBySide(800,666));
+        assertFalse(FontListNavigation.sideBySide(799,540));
+        assertFalse(FontListNavigation.sideBySide(800,667));
+        assertFalse(FontListNavigation.sideBySide(800,1280));
         assertFalse(FontListNavigation.sideBySide(900,0));
+    }
+
+    @Test public void televisionRetainsItsExistingWindowThresholds(){
+        assertTrue(FontListNavigation.sideBySide(600,500,true));
+        assertTrue(FontListNavigation.sideBySide(1280,720,true));
+        assertFalse(FontListNavigation.sideBySide(599,360,true));
+        assertFalse(FontListNavigation.sideBySide(600,501,true));
+        assertFalse(FontListNavigation.sideBySide(360,640,true));
+        assertFalse(FontListNavigation.sideBySide(900,0,true));
     }
 
     @Test public void categoryKeysAreStable(){

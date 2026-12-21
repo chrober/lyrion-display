@@ -17,7 +17,7 @@ final class FontListNavigation {
         return sideBySide(widthDp,heightDp,false);
     }
     static boolean sideBySide(int widthDp,int heightDp,boolean television){
-        return widthDp>=600 && heightDp>0 && (television||heightDp<=600)
+        return widthDp>=(television?600:800) && heightDp>0
                 && (long)widthDp*5 >= (long)heightDp*6;
     }
     static int categoryIndex(String key){
