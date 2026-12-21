@@ -231,6 +231,7 @@ public final class ColdStartSmokeTest {
         final CountDownLatch webViewRequest = new CountDownLatch(1);
         final CountDownLatch switchedPlayer = new CountDownLatch(1);
         final AtomicInteger requests = new AtomicInteger();
+        final AtomicReference<Throwable> serverFailure = new AtomicReference<>();
         final SharedPreferences prefs;
         final Thread responder;
 
@@ -263,11 +264,24 @@ public final class ColdStartSmokeTest {
                         if (request.startsWith("POST /jsonrpc.js ")) {
                             StringBuilder payload = new StringBuilder();
                             for (int index = 0; index < length; index++) payload.append((char) input.read());
-                            assertTrue("Player lookup must not issue playback commands",
-                                    payload.toString().contains("[\"players\",\"0\",\"100\"]"));
-                            respond(client, "application/json", "{\"result\":{\"players_loop\":["
-                                    + "{\"playerid\":\"test-player\",\"name\":\"Living Room\"},"
-                                    + "{\"playerid\":\"test-second\",\"name\":\"Kitchen\"}]}}");
+                            org.json.JSONObject rpc = new org.json.JSONObject(payload.toString());
+                            assertEquals("slim.request", rpc.getString("method"));
+                            org.json.JSONArray params = rpc.getJSONArray("params");
+                            assertEquals("", params.getString(0));
+                            String command = params.getJSONArray(1).toString();
+                            switch (command) {
+                                case "[\"players\",\"0\",\"100\"]":
+                                    respond(client, "application/json", "{\"result\":{\"players_loop\":["
+                                            + "{\"playerid\":\"test-player\",\"name\":\"Living Room\"},"
+                                            + "{\"playerid\":\"test-second\",\"name\":\"Kitchen\"}]}}");
+                                    break;
+                                case "[\"material-skin\",\"themes\",\"platform:android\"]":
+                                case "[\"pref\",\"plugin.material-skin:defaults\",\"?\"]":
+                                    respond(client, "application/json", "{\"result\":{}}");
+                                    break;
+                                default:
+                                    fail("Display must only issue expected read-only requests: " + command);
+                            }
                         } else {
                             if (requests.incrementAndGet() == 1) {
                                 probeReceived.countDown();
@@ -290,8 +304,8 @@ public final class ColdStartSmokeTest {
                         // WebView can close a pending request when leaving the display.
                     }
                 }
-            } catch (Exception unexpected) {
-                throw new AssertionError("Loopback server failed", unexpected);
+            } catch (Exception | AssertionError unexpected) {
+                serverFailure.set(unexpected);
             }
         }
 
@@ -310,6 +324,8 @@ public final class ColdStartSmokeTest {
             server.close();
             responder.join(2000);
             prefs.edit().clear().commit();
+            if (serverFailure.get() != null)
+                throw new AssertionError("Loopback server failed", serverFailure.get());
         }
     }
 }
