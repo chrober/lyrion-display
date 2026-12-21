@@ -168,6 +168,7 @@ public final class CoverTransitionSmokeTest {
                     WebView view = new WebView(activity);
                     web.set(view);
                     view.getSettings().setJavaScriptEnabled(true);
+                    view.getSettings().setDomStorageEnabled(true);
                     // Keep the real WebView hardware-accelerated, but do not
                     // render it over the Settings inputs or their pending IME
                     // and focus/layout work. This is a dedicated test surface.
@@ -1156,8 +1157,8 @@ public final class CoverTransitionSmokeTest {
                 + "fonts.load=function(font,text){window.startupFontRequested=true;"
                 + "return Promise.all([load(font,text),gate]).then(function(results){"
                 + "window.startupFontLoaded=results[0].some(function(face){return face.status==='loaded';});"
-                + "return results[0];});};})()";
-        fixture.eval(setup);
+                + "return results[0];});};return true;})()";
+            assertEquals("Startup fixture must seed Material settings", "true", fixture.eval(setup));
         assertEquals("\"ready\"", fixture.eval(NowPlayingDisplayOptions.script(0, true, false,
                 true, false, false, false, true, true, "arya")));
     }
