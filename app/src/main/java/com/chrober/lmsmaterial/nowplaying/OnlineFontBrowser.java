@@ -26,7 +26,7 @@ import org.json.JSONObject;
 final class OnlineFontBrowser {
     static final String BROWSE_LABEL = "Manage online fonts…";
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
-    static final String DEFAULT_PREVIEW_TEXT="For the music is your special friend";
+    static final String DEFAULT_PREVIEW_TEXT="When the Music's Over \u2022 Strange Days (1967)";
     static final String PREVIEW_TEXT_KEY="font_preview_text";
     private static final int MAX_PREVIEW_LOADS=3;
     private static final ExecutorService PREVIEWS = Executors.newFixedThreadPool(MAX_PREVIEW_LOADS);
@@ -166,9 +166,17 @@ final class OnlineFontBrowser {
         showPreviews.setText("Show previews");activity.styleSettingsCheckbox(showPreviews);
         showPreviews.setChecked(options.showPreviews);
         header.addView(showPreviews,spacedRow(4));
-        previewText=createTextEditor(DEFAULT_PREVIEW_TEXT, "Preview text");
+        previewText=createTextEditor(DEFAULT_PREVIEW_TEXT, "Preview Text");
+        previewText.setId(View.generateViewId());
         previewText.setText(options.previewText);
-        previewTextFrame=activity.framedControl(previewText);
+        TextView previewLabel=activity.label("Preview Text",14,activity.settingsSecondaryColor(),false);
+        previewLabel.setTag("font-preview:label");
+        previewLabel.setLabelFor(previewText.getId());
+        LinearLayout previewGroup=new LinearLayout(activity);
+        previewGroup.setOrientation(LinearLayout.VERTICAL);
+        previewGroup.addView(previewLabel,new LinearLayout.LayoutParams(-1,-2));
+        previewGroup.addView(activity.framedControl(previewText),spacedRow(4));
+        previewTextFrame=previewGroup;
         previewTextFrame.setVisibility(options.showPreviews?View.VISIBLE:View.GONE);
         header.addView(previewTextFrame,spacedRow(4));
         previewText.addTextChangedListener(new TextWatcher(){
@@ -530,6 +538,18 @@ final class OnlineFontBrowser {
                     refresh(false);
                 }).create();
         showSettingsDialog(consentDialog);
+        int spacing=dp(4);
+        for(int which:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL,AlertDialog.BUTTON_POSITIVE}){
+            android.widget.Button control=consentDialog.getButton(which);
+            if(control!=null&&control.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams){
+                android.view.ViewGroup.MarginLayoutParams params=(android.view.ViewGroup.MarginLayoutParams)control.getLayoutParams();
+                params.setMarginStart(params.getMarginStart()+spacing);
+                params.setMarginEnd(params.getMarginEnd()+spacing);
+                params.topMargin+=spacing;
+                params.bottomMargin+=spacing;
+                control.setLayoutParams(params);
+            }
+        }
     }
 
     private void disableOnline() {

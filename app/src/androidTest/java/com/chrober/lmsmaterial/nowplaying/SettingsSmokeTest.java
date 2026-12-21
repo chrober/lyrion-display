@@ -697,6 +697,7 @@ public final class SettingsSmokeTest {
                 android.widget.CheckBox previews=fontBrowserField(b,"showPreviews",android.widget.CheckBox.class);
                 EditText previewText=fontBrowserField(b,"previewText",EditText.class);
                 View previewFrame=fontBrowserField(b,"previewTextFrame",View.class);
+                String defaultPreview="When the Music's Over \u2022 Strange Days (1967)";
                 EditText search=fontBrowserField(b,"search",EditText.class);
                 try{
                     scenario.onActivity(a->{
@@ -704,6 +705,12 @@ public final class SettingsSmokeTest {
                                 dialog.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
                         assertTrue("Search must remain a text editor",search.onCheckIsTextEditor());
                         assertEquals(View.GONE,previewFrame.getVisibility());
+                        TextView previewLabel=previewFrame.findViewWithTag("font-preview:label");
+                        assertNotNull(previewLabel);
+                        assertEquals("Preview Text",previewLabel.getText().toString());
+                        assertEquals(previewText.getId(),previewLabel.getLabelFor());
+                        assertFalse(previewLabel.isShown());
+                        assertEquals(defaultPreview,previewText.getText().toString());
                         assertEquals(a.settingsTextColor(),previews.getCurrentTextColor());
                         assertEquals(a.settingsTextColor(),search.getCurrentTextColor());
                         assertTrue(jump.getBackground() instanceof android.graphics.drawable.StateListDrawable);
@@ -932,6 +939,7 @@ public final class SettingsSmokeTest {
                         search.setText("");allow.setChecked(false);
                         assertEquals(View.VISIBLE,previews.getVisibility());previews.setChecked(true);
                         assertEquals(View.VISIBLE,previewFrame.getVisibility());
+                        assertTrue(previewFrame.findViewWithTag("font-preview:label").isShown());
                         assertTrue(installed.isSelected());
                     });
                     boolean[] localPreview={false};
@@ -940,7 +948,7 @@ public final class SettingsSmokeTest {
                         scenario.onActivity(a->{
                             View row=list.getChildAt(0);
                             TextView sample=row==null?null:row.findViewById(android.R.id.text2);
-                            localPreview[0]=sample!=null&&OnlineFontBrowser.DEFAULT_PREVIEW_TEXT.contentEquals(sample.getText());
+                            localPreview[0]=sample!=null&&defaultPreview.contentEquals(sample.getText());
                         });
                         if(!localPreview[0])android.os.SystemClock.sleep(50);
                     }
@@ -994,7 +1002,7 @@ public final class SettingsSmokeTest {
                         previewText.setText("");
                         View row=list.getChildAt(0);
                         TextView sample=row==null?null:row.findViewById(android.R.id.text2);
-                        assertNotNull(sample);assertEquals(OnlineFontBrowser.DEFAULT_PREVIEW_TEXT,sample.getText().toString());
+                        assertNotNull(sample);assertEquals(defaultPreview,sample.getText().toString());
                         assertFalse(appPrefs.contains(OnlineFontBrowser.PREVIEW_TEXT_KEY));
                         OnlineFontBrowser afterClear=new OnlineFontBrowser(a,store,new OnlineFontBrowser.SessionOptions(),new OnlineFontBrowser.Listener(){
                             @Override public void removed(java.util.List<String> keys){}
@@ -1044,6 +1052,7 @@ public final class SettingsSmokeTest {
                 android.app.AlertDialog manager=fontBrowserField(b,"dialog",android.app.AlertDialog.class);
                 android.app.AlertDialog consent=fontBrowserField(b,"consentDialog",android.app.AlertDialog.class);
                 try{
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
                     scenario.onActivity(a->{
                         assertTrue(consent.isShowing());
                         assertFalse(new FontsourceConsent(a).enabled());
@@ -1056,7 +1065,15 @@ public final class SettingsSmokeTest {
                         for(int which:new int[]{android.app.AlertDialog.BUTTON_NEGATIVE,
                                 android.app.AlertDialog.BUTTON_NEUTRAL,android.app.AlertDialog.BUTTON_POSITIVE})
                             assertTrue(consent.getButton(which).getBackground() instanceof android.graphics.drawable.StateListDrawable);
-                        consent.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
+                        Button cancel=consent.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
+                        android.graphics.Rect cancelBounds=new android.graphics.Rect();
+                        android.graphics.Rect enableBounds=new android.graphics.Rect();
+                        assertTrue(cancel.getGlobalVisibleRect(cancelBounds));
+                        assertTrue(consent.getButton(android.app.AlertDialog.BUTTON_POSITIVE).getGlobalVisibleRect(enableBounds));
+                        assertTrue("Cancel and Enable must have a visible gap",
+                            cancelBounds.right<enableBounds.left||enableBounds.right<cancelBounds.left||
+                            cancelBounds.bottom<enableBounds.top||enableBounds.bottom<cancelBounds.top);
+                        cancel.performClick();
                         assertTrue(manager.isShowing());assertFalse(new FontsourceConsent(a).enabled());
                     });
                     InstrumentationRegistry.getInstrumentation().waitForIdleSync();
