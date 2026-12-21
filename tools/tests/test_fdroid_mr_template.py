@@ -52,3 +52,13 @@ class TemplateTests(unittest.TestCase):
         self.assertNotIn("## Checklist", body)
         with self.assertRaises(ValueError):
             render_description("v0.4.2", "update", REVIEWED, EVIDENCE, submitting=True)
+
+    def test_font_download_disclosure_matches_the_release(self):
+        for kind in ("new-app", "update"):
+            with self.subTest(kind=kind):
+                self.assertNotIn("Fontsource", render_description("v0.5.4", kind))
+                for tag in ("v0.6.0", "v0.10.0"):
+                    body = render_description(tag, kind)
+                    self.assertIn("Fontsource API and jsDelivr", body)
+                    self.assertIn("disabled by default", body)
+                    self.assertIn("explicit opt-in", body)

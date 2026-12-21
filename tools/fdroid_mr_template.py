@@ -63,6 +63,13 @@ def render_description(tag: str, kind: str, reviewed: str = "",
         "GitHub submission QA verifies source, unsigned APK reproducibility and the published "
         "developer signature. Official F-Droid CI and report review are still pending.\n"
     )
+    if tuple(map(int, tag[1:].split("."))) >= (0, 6, 0):
+        common += (
+            "\nThe optional online font catalogue is disabled by default. After explicit opt-in, "
+            "the app uses the Fontsource API and jsDelivr to preview and download fonts. "
+            "These services are not used in the build or required for Now Playing or the bundled fonts. "
+            "Installed fonts remain available offline.\n"
+        )
     if kind == "update":
         return f"Update Lyrion Display to {tag}.\n\n" + common
 

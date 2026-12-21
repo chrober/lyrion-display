@@ -1,7 +1,8 @@
-name: F-Droid submission (manual only)
+name: F-Droid submission
 
-# Neither a release tag nor a GitHub Release triggers F-Droid submission.
 on:
+  schedule:
+    - cron: '27 4 * * *'
   workflow_dispatch:
     inputs:
       release_tag:
@@ -45,35 +46,78 @@ permissions:
   contents: read
 
 concurrency:
-  group: manual-fdroid-submission
+  group: fdroid-submission
   cancel-in-progress: false
 
 jobs:
-  verify:
-    name: Verify tagged source, APK and prepare metadata (no publication)
-    if: github.ref == 'refs/heads/main' && github.repository == 'chrober/lyrion-display'
+  plan:
+    name: Select a published release (read-only)
+    if: github.ref == 'refs/heads/main' && github.repository == 'chrober/lyrion-display' && (github.event_name == 'workflow_dispatch' || vars.FDROID_AUTOMATION == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.automatic.outputs.tag || steps.manual.outputs.tag }}
+      kind: ${{ steps.automatic.outputs.kind || steps.manual.outputs.kind }}
+      mode: ${{ steps.automatic.outputs.mode || steps.manual.outputs.mode }}
     steps:
-      - name: Reject invalid or unconfirmed manual requests
+      - name: Validate manual request
+        id: manual
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
           MODE: ${{ inputs.mode }}
+          KIND: ${{ inputs.submission_kind }}
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]] || {
-            echo "::error::Expected an explicit vMAJOR.MINOR.PATCH release tag"
-            exit 1
-          }
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          [[ "$MODE" == submit || "$MODE" == dry-run ]]
+          [[ "$KIND" == new-app || "$KIND" == update ]]
           if [[ "$MODE" == submit && "$CONFIRMATION" != "SUBMIT $RELEASE_TAG" ]]; then
             echo "::error::Submit requires confirmation: SUBMIT $RELEASE_TAG"
             exit 1
           fi
-          [[ "$MODE" == submit || "$MODE" == dry-run ]] || exit 1
+          printf 'tag=%s\nkind=%s\nmode=%s\n' "$RELEASE_TAG" "$KIND" "$MODE" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: github.event_name == 'schedule'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        if: github.event_name == 'schedule'
+        with:
+          python-version: '3.12'
+      - name: Plan automatic submission
+        id: automatic
+        if: github.event_name == 'schedule'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FDROID_FIRST_RELEASE_TAG: ${{ vars.FDROID_FIRST_RELEASE_TAG }}
+          FDROID_NOT_BEFORE: ${{ vars.FDROID_NOT_BEFORE }}
+          FDROID_GITLAB_FORK_PROJECT_ID: ${{ vars.FDROID_GITLAB_FORK_PROJECT_ID }}
+          FDROID_REVIEWED_ITEMS: ${{ vars.FDROID_REVIEWED_ITEMS }}
+          FDROID_POLICY_EVIDENCE: ${{ vars.FDROID_POLICY_EVIDENCE }}
+        run: |
+          python3 -m pip install --disable-pip-version-check PyYAML 'ruamel.yaml>=0.15,<0.17.22'
+          python3 tools/fdroid_submission_plan.py
+          echo 'mode=submit' >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: Verify tagged source, APK and prepare metadata (no publication)
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      MODE: ${{ needs.plan.outputs.mode }}
+      KIND: ${{ needs.plan.outputs.kind }}
+      REVIEWED_ITEMS: ${{ github.event_name == 'schedule' && needs.plan.outputs.kind == 'new-app' && vars.FDROID_REVIEWED_ITEMS || inputs.reviewed_items }}
+      POLICY_EVIDENCE: ${{ github.event_name == 'schedule' && needs.plan.outputs.kind == 'new-app' && vars.FDROID_POLICY_EVIDENCE || inputs.policy_evidence }}
+    steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.release_tag }}
+          ref: refs/tags/${{ needs.plan.outputs.tag }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@v7
@@ -84,12 +128,16 @@ jobs:
       - name: Prove checkout is the immutable release tag
         id: release
         shell: bash
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           tagged_sha="$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")"
           test -n "$tagged_sha"
           test "$(git rev-parse HEAD)" = "$tagged_sha"
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            git merge-base --is-ancestor "$tagged_sha" "$GITHUB_SHA" || {
+              echo '::error::Automatic submission requires a release commit reachable from main.'
+              exit 1
+            }
+          fi
           version="$(sed -nE "s/^[[:space:]]*versionName '([^']+)'.*$/\1/p" app/build.gradle)"
           test "$RELEASE_TAG" = "v$version"
           grep -Fq "applicationId 'com.chrober.lmsmaterial.nowplaying'" app/build.gradle
@@ -109,8 +157,6 @@ jobs:
           python3 tools/check_fdroid_recipe.py
           python3 -m unittest discover -s submission-tools/tools/tests -p 'test_fdroid_*.py' -v
       - name: Generate immutable submission metadata
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           python3 submission-tools/tools/fdroid_prepare_submission.py \
@@ -132,13 +178,7 @@ jobs:
             fdroid rewritemeta com.chrober.lmsmaterial.nowplaying
             sha256sum -c /tmp/fdroid-metadata-before.sha256
           )
-      - name: Prepare MR description for human review
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          KIND: ${{ inputs.submission_kind }}
-          REVIEWED_ITEMS: ${{ inputs.reviewed_items }}
-          POLICY_EVIDENCE: ${{ inputs.policy_evidence }}
-          MODE: ${{ inputs.mode }}
+      - name: Prepare MR description
         shell: bash
         run: |
           flags=()
@@ -207,8 +247,6 @@ jobs:
             exit 1
           }
       - name: Download published APK and verify checksum, signer and reproducibility
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           version="${RELEASE_TAG#v}"
@@ -232,7 +270,7 @@ jobs:
       - name: Upload metadata and QA evidence only (never APKs or credentials)
         uses: actions/upload-artifact@v7
         with:
-          name: fdroid-manual-submission-reviewed-metadata
+          name: fdroid-submission-verified-metadata
           path: |
             fdroid-submission/metadata/com.chrober.lmsmaterial.nowplaying.yml
             fdroid-submission/mr-description.md
@@ -243,29 +281,19 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Confirm no publication on dry run
-        if: inputs.mode == 'dry-run'
+        if: needs.plan.outputs.mode == 'dry-run'
         run: echo "F-Droid dry run completed; no GitLab merge request or publication was made."
 
   submit:
-    name: Explicitly create GitLab fdroiddata merge request
-    needs: verify
-    if: github.ref == 'refs/heads/main' && github.repository == 'chrober/lyrion-display' && inputs.mode == 'submit'
+    name: Create GitLab fdroiddata merge request
+    needs: [plan, verify]
+    if: needs.plan.outputs.mode == 'submit' && needs.verify.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: fdroid-submission
+    environment: ${{ github.event_name == 'schedule' && 'fdroid-automation' || 'fdroid-submission' }}
     permissions:
       contents: read
     steps:
-      - name: Check explicit release confirmation before credentials
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          CONFIRMATION: ${{ inputs.confirmation }}
-        run: |
-          test "$CONFIRMATION" = "SUBMIT $RELEASE_TAG" || {
-            echo "::error::Manual submission confirmation missing"
-            exit 1
-          }
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
@@ -277,22 +305,24 @@ jobs:
         run: python3 -m pip install --disable-pip-version-check 'fdroidserver==2.4.5' PyYAML 'ruamel.yaml>=0.15,<0.17.22'
       - uses: actions/download-artifact@v8
         with:
-          name: fdroid-manual-submission-reviewed-metadata
+          name: fdroid-submission-verified-metadata
           path: reviewed
       - name: Create a reviewable F-Droid MR in the configured GitLab fork
         env:
           GITLAB_FDROID_TOKEN: ${{ secrets.FDROID_GITLAB_TOKEN }}
           GITLAB_FDROID_FORK_PROJECT_ID: ${{ vars.FDROID_GITLAB_FORK_PROJECT_ID }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           CONFIRMATION: ${{ inputs.confirmation }}
-          KIND: ${{ inputs.submission_kind }}
-          REVIEWED_ITEMS: ${{ inputs.reviewed_items }}
-          POLICY_EVIDENCE: ${{ inputs.policy_evidence }}
+          KIND: ${{ needs.plan.outputs.kind }}
+          REVIEWED_ITEMS: ${{ github.event_name == 'schedule' && needs.plan.outputs.kind == 'new-app' && vars.FDROID_REVIEWED_ITEMS || inputs.reviewed_items }}
+          POLICY_EVIDENCE: ${{ github.event_name == 'schedule' && needs.plan.outputs.kind == 'new-app' && vars.FDROID_POLICY_EVIDENCE || inputs.policy_evidence }}
         shell: bash
         run: |
+          authorization=(--confirmation "$CONFIRMATION")
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then authorization=(--automatic); fi
           python3 tools/fdroid_submit_gitlab.py \
             --tag "$RELEASE_TAG" \
             --metadata reviewed/fdroid-submission/metadata/com.chrober.lmsmaterial.nowplaying.yml \
             --kind "$KIND" --reviewed-items "$REVIEWED_ITEMS" --policy-evidence "$POLICY_EVIDENCE" \
             --description reviewed/fdroid-submission/mr-description.md \
-            --confirmation "$CONFIRMATION"
+            "${authorization[@]}"

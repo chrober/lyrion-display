@@ -1,67 +1,82 @@
-# Manual F-Droid submissions (no automatic publishing)
+# F-Droid submissions
 
 The public developer/maintainer name is **Christoph O'Bermair**.
 No personal email is required in F-Droid metadata.
 
 ## Publishing policy
 
-- GitHub release tags or release workflow runs **never submit** anything to F-Droid.
-- Only GitHub Actions **F-Droid submission (manual only)**, triggered using
-  `workflow_dispatch`, may create a GitLab fdroiddata merge request.
-- Default mode is **dry-run** (metadata checks, reproducible build, signing
-  comparison, report upload); no GitLab access or credentials required.
-- **submit** requires an exact confirmation string, an individually reviewed new-app checklist and policy evidence for first inclusion, GitHub's
-  `fdroid-submission` protected environment, and a short-lived, narrow-scope
-  GitLab token. Configure required reviewers on that environment. Without
-  them the environment alone does not enforce human approval.
-- Repository permissions are read-only. Secrets are exposed only to the
-  conditional submit job, never to build containers.
-- No scheduled, tag-based, push-based or release-based F-Droid submission.
+- **F-Droid submission** checks for eligible published releases daily at
+   04:27 UTC on `main`. The schedule is inert until explicitly enabled. It
+   also supports releases published before the configured start date.
+- Both automatic and manual submissions require metadata lint, an independent
+   reproducible build and verification of the signed GitHub APK before opening
+   a GitLab fdroiddata merge request. F-Droid maintainers decide on publication.
+- GitHub repository permissions are read-only. The GitLab token is scoped to
+   the submit environment and is never exposed to planning or build jobs.
 
 ## One-time setup (user action)
 
 1. Create a GitLab account with the desired public display name, optionally
    using GitLab's private commit email feature.
 2. Fork [fdroid/fdroiddata](https://gitlab.com/fdroid/fdroiddata) to your
-   GitLab account and keep the fork's default branch synchronized.
-3. In GitHub repository Settings > Secrets and variables > Actions, add
-   secret `FDROID_GITLAB_TOKEN` with the minimum GitLab API repository/MR
-   permissions needed for that fork.
-4. Add repository variable `FDROID_GITLAB_FORK_PROJECT_ID` with the
+   GitLab account. The submission branch starts at the verified upstream
+   commit. The fork's default branch may lag upstream, but must not diverge.
+3. Add repository variable `FDROID_GITLAB_FORK_PROJECT_ID` with the
    verified numeric ID **89337343** for [chrober/fdroiddata](https://gitlab.com/chrober/fdroiddata).
    The fork is owned by the existing GitLab account `chrober`; do not
    confuse it with the upstream project ID 36528.
-5. In GitHub Settings > Environments create `fdroid-submission` with
-   required reviewers; restrict deployments to `main`.
+4. In GitHub Settings > Environments create `fdroid-automation`, restrict deployments
+   to `main`, and do not require reviewers for this environment. Add environment
+   secret `FDROID_GITLAB_TOKEN` with only the GitLab API access needed for the
+   fork and MRs. Rotate it before it expires. For optional manual submission,
+   configure a separate `fdroid-submission` environment with the token and
+   required reviewers. Move any existing repository-wide token into the
+   intended environments. Dry runs require neither environment nor token.
 
 These credentials/settings are intentionally **not configured by code**.
 
-## Release procedure
+## Automatic submissions
 
-1. Merge the reviewed release to `main` and publish the signed GitHub release.
-2. In Actions, choose **F-Droid submission (manual only)** on branch `main`.
+Set these GitHub Actions repository variables before enabling automation:
+
+| Variable | Value |
+| --- | --- |
+| `FDROID_NOT_BEFORE` | Earliest submission date in UTC (`YYYY-MM-DD`). |
+| `FDROID_FIRST_RELEASE_TAG` | Exact published, stable tag reviewed for first inclusion, for example `v0.6.0`. |
+| `FDROID_REVIEWED_ITEMS` | Comma-separated checklist IDs actually reviewed for that tag (see below). |
+| `FDROID_POLICY_EVIDENCE` | One-line explanation and public evidence URL for Inclusion Policy Quality point 6. |
+| `FDROID_AUTOMATION` | Set to `true` last to enable scheduled submission; unset to pause it. |
+
+First verify eligibility under the current [inclusion policy](https://f-droid.org/docs/Inclusion_Policy)
+and review the exact tag in a dry run. The workflow never infers checklist
+answers from QA. For first inclusion, the required IDs are
+`1,2,3,4,5,6,7,8,9,12,13,14,15,16,17,18,19,21,23,24,25,28`.
+Conditional items 10, 11, 20 and 22 may be left unchecked when not applicable;
+items 26 and 27 must stay unchecked until official CI and Reports review.
+
+Once the date has been reached, the workflow uses the configured tag for
+first inclusion. When the metadata exists in official fdroiddata, it switches
+to the latest published stable GitHub release if newer than the F-Droid version.
+The release commit must be reachable from `main`. Planning skips when an app
+MR is already open; an unexpected existing submission branch stops the run
+for review rather than creating duplicate MRs. No manual dispatch or approval
+is needed for eligible scheduled runs after setup.
+
+## Manual dry run and fallback
+
+1. Publish the signed GitHub release to check.
+2. In Actions, choose **F-Droid submission** on branch `main`.
 3. Run `release_tag=v0.4.0`, `mode=dry-run`. The workflow checks tag/source
    identity, Android version, source recipe, F-Droid metadata lint, independent
    F-Droid Trixie Java 25 rebuild, GitHub APK checksum/certificate and
    `apksigcopier compare --unsigned`.
-4. Review the uploaded metadata, QA evidence and `mr-description.md` before any GitLab submission. The initial submission contains only `metadata/com.chrober.lmsmaterial.nowplaying.yml`; listing text and screenshots stay in upstream Fastlane.
-5. For first inclusion, select `submission_kind=new-app`. Check the official
-   [inclusion policy](https://f-droid.org/docs/Inclusion_Policy) (especially Quality
-   point 6: at least three months of active development unless an exception applies),
-   and only after eligibility is established provide `policy_evidence` with a public
-   evidence link. Do not resubmit solely because the template is corrected.
-   Read each numbered checklist item in the raw Markdown preview; enter the comma-
-   separated IDs you have actually verified in `reviewed_items`. The required
-   IDs are `1,2,3,4,5,6,7,8,9,12,13,14,15,16,17,18,19,21,23,24,25,28`.
-   Conditional items 10, 11, 20, 22 may be left unchecked when not applicable;
-   add any relevant issue links during review. Items 26 and 27 must remain unchecked
-   until official fdroiddata CI and Reports are reviewed. For an already included
-   app, select `update` instead and leave the new-app inputs empty.
-6. Only after independent approval: rerun with `mode=submit`, the reviewed inputs,
-   and `confirmation=SUBMIT <selected tag>`. Approve the protected environment; the
-   workflow checks that the configured fork really belongs to fdroid/fdroiddata,
-   verifies fork synchronization, commits metadata and opens a Merge Request
-   **for review**. It cannot force publishing on f-droid.org.
+4. Review the uploaded metadata, QA evidence and `mr-description.md`. The MR
+   commits only `metadata/com.chrober.lmsmaterial.nowplaying.yml`; listing text
+   and screenshots stay in upstream Fastlane.
+5. To submit manually, rerun with `mode=submit`, `confirmation=SUBMIT <selected tag>`
+   and the appropriate `submission_kind`. First inclusion requires the
+   human-reviewed `reviewed_items` and `policy_evidence` inputs. Updates leave
+   those inputs empty. Approve the `fdroid-submission` environment.
 
 For v0.4.0 the generated F-Droid recipe is pinned to the exact released
 commit and Java 25 toolchain. The original **disabled** v0.3.0 Java 17
@@ -77,9 +92,11 @@ tag-pinned screenshots and the full checklist. The submission job checks the
 upstream template at the verified upstream commit before making any write;
 if it changed, update the pinned copy, renderer and tests before retrying.
 Dry runs use the pinned template and do not contact GitLab. The workflow uses
-submission tools pinned to its own dispatch commit even when building older
+submission tools pinned to its own run commit even when building older
 immutable release tags. No checkboxes are marked unless explicitly supplied by
 the reviewer; upstream CI/report items cannot be marked by this workflow.
+MR descriptions for `v0.6.0` and later disclose the optional Fontsource and
+jsDelivr access. Neither service is needed during the build.
 
 ## Limitations
 

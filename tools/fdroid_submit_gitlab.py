@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Submit an already-reviewed release recipe to a user's fdroiddata fork.
+"""Submit a verified release recipe to a user's fdroiddata fork.
 
-Only run from the explicit GitHub Actions submit job after reproducibility,
-signing checks and a protected-environment approval. Never publishes APKs.
+Run from the GitHub Actions submit job after reproducibility and signing checks.
+Never publishes APKs.
 """
 from __future__ import annotations
 
@@ -30,12 +30,18 @@ YAML_READER = YAML(typ="safe")
 API = "https://gitlab.com/api/v4"
 UPSTREAM = "fdroid/fdroiddata"
 FILE = "metadata/" + APP_ID + ".yml"
+
+
+def submission_branch(tag: str) -> str:
+    return "submit-" + APP_ID.replace(".", "-") + "-" + tag.replace(".", "-")
+
+
 def read_upstream_file(token: str, project_id: int, path: str, branch: str) -> str | None:
     """Read existing fdroiddata content; 404 means a new app/localization only."""
     address = (API + f"/projects/{project_id}/repository/files/" +
                parse.quote(path, safe="") + "/raw?" +
                parse.urlencode({"ref": branch}))
-    req = request.Request(address, headers={"PRIVATE-TOKEN": token})
+    req = request.Request(address, headers={"PRIVATE-TOKEN": token} if token else {})
     try:
         with request.urlopen(req, timeout=30) as response:
             return response.read().decode("utf-8")
@@ -51,10 +57,10 @@ def api_call(token: str, method: str, path: str, body: dict | None = None,
              allow_missing: bool = False):
     url = API + path
     payload = json.dumps(body).encode("utf-8") if body is not None else None
-    req = request.Request(url, data=payload, method=method,
-                          headers={"PRIVATE-TOKEN": token,
-                                   "Content-Type": "application/json",
-                                   "Accept": "application/json"})
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if token:
+        headers["PRIVATE-TOKEN"] = token
+    req = request.Request(url, data=payload, method=method, headers=headers)
     try:
         with request.urlopen(req, timeout=30) as response:
             raw = response.read()
@@ -172,7 +178,7 @@ def submit_to_gitlab(token: str, fork_id: int, tag: str, metadata: dict,
     else:
         print("fdroiddata fork is synchronized with upstream.")
 
-    branch = "submit-" + APP_ID.replace(".", "-") + "-" + tag.replace(".", "-")
+    branch = submission_branch(tag)
     if api_call(token, "GET", f"/projects/{fork_id}/repository/branches/" + branch,
                 allow_missing=True) is not None:
         raise ValueError("Submission branch already exists; review the existing branch/MR first")
@@ -190,7 +196,8 @@ def submit_to_gitlab(token: str, fork_id: int, tag: str, metadata: dict,
     actions = [{"action": operation, "file_path": FILE, "content": content}]
     api_call(token, "POST", f"/projects/{fork_id}/repository/commits", {
         "branch": branch,
-        "start_branch": fork_branch,
+        "start_project": upstream["id"],
+        "start_sha": upstream_sha,
         "commit_message": f"Submit Lyrion Display {tag} to F-Droid",
         "actions": actions,
     })
@@ -218,9 +225,15 @@ if __name__ == "__main__":
     parser.add_argument("--reviewed-items", default="")
     parser.add_argument("--policy-evidence", default="")
     parser.add_argument("--description", type=Path, required=True)
-    parser.add_argument("--confirmation", required=True)
+    authorization = parser.add_mutually_exclusive_group(required=True)
+    authorization.add_argument("--confirmation")
+    authorization.add_argument("--automatic", action="store_true")
     args = parser.parse_args()
-    if args.confirmation != "SUBMIT " + args.tag:
+    if args.automatic:
+        if (os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF"),
+                os.environ.get("GITHUB_REPOSITORY")) != ("schedule", "refs/heads/main", "chrober/lyrion-display"):
+            parser.exit(1, "Automatic submission is restricted to the scheduled workflow on main.\n")
+    elif args.confirmation != "SUBMIT " + args.tag:
         parser.exit(1, "The explicit submission confirmation did not match the release tag.\n")
     if not os.environ.get("GITLAB_FDROID_TOKEN"):
         parser.exit(1, "Missing FDROID_GITLAB_TOKEN secret.\n")
@@ -234,6 +247,6 @@ if __name__ == "__main__":
         print("F-Droid metadata Merge Request created: " + url)
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
-                out.write("### Manual F-Droid submission\n" + url + "\n")
+                out.write("### F-Droid submission\n" + url + "\n")
     except (ValueError, RuntimeError, OSError) as exc:
         parser.exit(1, f"Submission not completed: {exc}\n")
