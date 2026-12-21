@@ -536,7 +536,7 @@ public final class SettingsSmokeTest {
                     String path = DisplayFonts.REQUEST_PREFIX + DisplayFonts.KEYS[i] + "/regular.ttf";
                     android.webkit.WebResourceResponse response = activity.bundledFontResponse(origin, origin + path);
                     assertNotNull(path, response);
-                    assertEquals(200, response.getStatusCode());
+                    assertEquals(path, "font/ttf", response.getMimeType());
                     try (java.io.InputStream data = response.getData()) {
                         assertEquals(0, data.read());
                         assertEquals(1, data.read());
@@ -699,11 +699,18 @@ public final class SettingsSmokeTest {
                 View previewFrame=fontBrowserField(b,"previewTextFrame",View.class);
                 String defaultPreview="When the Music's Over \u2022 Strange Days (1967)";
                 EditText search=fontBrowserField(b,"search",EditText.class);
+                Button clearSearch=dialog.findViewById(search.getNextFocusRightId());
                 try{
                     scenario.onActivity(a->{
                         assertEquals("Font search window must permit IME",0,
                                 dialog.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
                         assertTrue("Search must remain a text editor",search.onCheckIsTextEditor());
+                        assertEquals(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH,
+                            search.getImeOptions() & android.view.inputmethod.EditorInfo.IME_MASK_ACTION);
+                        assertEquals(android.view.inputmethod.EditorInfo.IME_ACTION_DONE,
+                            previewText.getImeOptions() & android.view.inputmethod.EditorInfo.IME_MASK_ACTION);
+                        assertNotNull(clearSearch);
+                        assertFalse(clearSearch.isShown());
                         assertEquals(View.GONE,previewFrame.getVisibility());
                         TextView previewLabel=previewFrame.findViewWithTag("font-preview:label");
                         assertNotNull(previewLabel);
@@ -853,6 +860,14 @@ public final class SettingsSmokeTest {
                     scenario.onActivity(a->{
                         fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
                         assertTrue("Right must focus enabled Remove selected",remove.hasFocus());
+                        search.setText("Navigation Font 01");
+                        assertEquals(1,list.getCount());
+                        assertEquals("Remove selected (1)",remove.getText().toString());
+                        search.setText("Navigation Font 00");
+                        assertEquals(1,list.getCount());
+                        assertFalse("A hidden font must not remain marked for deletion",remove.isEnabled());
+                        search.setText("");
+                        assertFalse("Clearing the filter must not restore hidden marks",remove.isEnabled());
                         assertTrue("Search can be focused",search.requestFocus());
                     });
                     instrumentation.waitForIdleSync();
@@ -886,13 +901,13 @@ public final class SettingsSmokeTest {
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
                         assertEquals("music",search.getText().toString());
-                        search.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+                        search.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
                     });
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
-                        assertTrue("Next must keep the manager open",dialog.isShowing());
-                        assertEquals("Next keeps the search filter","music",search.getText().toString());
-                        assertFalse("Next moves focus away from the editor",search.hasFocus());
+                        assertTrue("Search must keep the manager open",dialog.isShowing());
+                        assertEquals("Search keeps the filter","music",search.getText().toString());
+                        assertFalse("Search moves focus away from the editor",search.hasFocus());
                     });
                     if(android.os.Build.VERSION.SDK_INT>=30){
                         boolean[] hidden={false};
@@ -933,6 +948,20 @@ public final class SettingsSmokeTest {
                             assertEquals("Back keeps the live filter","music",search.getText().toString());
                         });
                     }
+                    instrumentation.setInTouchMode(false);
+                    scenario.onActivity(a->{
+                        assertTrue(clearSearch.isShown());
+                        assertSame(clearSearch,search.focusSearch(View.FOCUS_RIGHT));
+                        assertTrue(clearSearch.requestFocus());
+                    });
+                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertEquals("",search.getText().toString());
+                        assertEquals(3,list.getCount());
+                        assertFalse(clearSearch.isShown());
+                        assertFalse(search.hasFocus());
+                    });
                     // Revoke online access and exercise both local installed faces and an older cached preview.
                     android.widget.CheckBox allow=fontBrowserField(b,"allowOnline",android.widget.CheckBox.class);
                     scenario.onActivity(a->{
