@@ -3,8 +3,13 @@ package com.chrober.lmsmaterial.nowplaying;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.webkit.WebView;
 import android.widget.Button;
@@ -57,6 +62,7 @@ public final class ColdStartSmokeTest {
     }
 
     @Test public void playerPickerChangesOnlyTheDisplayedPlayer() throws Exception {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false);
         try (Loopback fixture = new Loopback(false);
              ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             await(scenario, activity -> Boolean.TRUE.equals(field(activity, "browserReady")));
@@ -74,10 +80,8 @@ public final class ColdStartSmokeTest {
                 assertTrue("Left focuses the player switch", control.hasFocus());
                 assertEquals("Both controls have the same height",
                     gear.getLayoutParams().height, control.getLayoutParams().height);
-                assertNull("The flat player control must not animate its depth", control.getStateListAnimator());
-                assertEquals("The player control must stay at the same depth as the gear",
-                    gear.getZ(), control.getZ(), 0f);
-                assertFalse("The custom focus outline must not be clipped", control.getClipToOutline());
+                assertInsetFocusOutline(gear, gear.getLayoutParams().height);
+                assertInsetFocusOutline(control, 2 * control.getLayoutParams().height);
                 press(activity, KeyEvent.KEYCODE_DPAD_CENTER);
             });
             await(scenario, ColdStartSmokeTest::pickerReady);
@@ -112,6 +116,72 @@ public final class ColdStartSmokeTest {
             assertTrue("Navigate to the selected player", fixture.switchedPlayer.await(10, TimeUnit.SECONDS));
             scenario.onActivity(activity -> press(activity, KeyEvent.KEYCODE_MENU));
             await(scenario, activity -> Boolean.FALSE.equals(field(activity, "displayVisible")));
+        }
+    }
+
+    @Test public void oneTapOpensEachUnfocusedDisplayControl() throws Exception {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true);
+        try (Loopback fixture = new Loopback(false);
+             ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            await(scenario, activity -> Boolean.TRUE.equals(field(activity, "browserReady"))
+                    && ((View) field(activity, "browser")).hasWindowFocus());
+            tap(scenario, "browser");
+            await(scenario, activity -> playerSwitch(activity).isShown()
+                    && playerSwitch(activity).isLaidOut());
+            scenario.onActivity(activity -> assertFalse(playerSwitch(activity).hasFocus()));
+            tap(scenario, "playerSwitchButton");
+            await(scenario, ColdStartSmokeTest::pickerReady);
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            await(scenario, activity -> field(activity, "playerPicker") == null
+                    && ((View) field(activity, "gearButton")).hasWindowFocus());
+            scenario.onActivity(activity -> assertFalse(((View) field(activity, "gearButton")).hasFocus()));
+            tap(scenario, "gearButton");
+            await(scenario, activity -> Boolean.FALSE.equals(field(activity, "displayVisible")));
+        } finally {
+            InstrumentationRegistry.getInstrumentation().setInTouchMode(false);
+        }
+    }
+
+    private static void tap(ActivityScenario<MainActivity> scenario, String target) {
+        int[] center = new int[2];
+        scenario.onActivity(activity -> {
+            View view = (View) field(activity, target);
+            assertTrue(view.isShown());
+            view.getLocationOnScreen(center);
+            center[0] += view.getWidth() / 2;
+            center[1] += view.getHeight() / 2;
+        });
+        long start = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, center[0], center[1], 0);
+            try {
+                event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                InstrumentationRegistry.getInstrumentation().sendPointerSync(event);
+            } finally {
+                event.recycle();
+            }
+        }
+    }
+
+    private static void assertInsetFocusOutline(View control, int width) {
+        int height = control.getLayoutParams().height;
+        int inset = Math.round(height * 3f / 56);
+        Drawable background = control.getBackground().getConstantState().newDrawable().mutate();
+        background.setBounds(0, 0, width, height);
+        Bitmap resting = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        background.setState(new int[]{android.R.attr.state_enabled});
+        background.draw(new Canvas(resting));
+        Bitmap focused = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        background.setState(new int[]{android.R.attr.state_enabled, android.R.attr.state_focused});
+        background.draw(new Canvas(focused));
+        int[][] sides = {{0, height / 2, inset, 0}, {width - 1, height / 2, -inset, 0},
+                {width / 2, 0, 0, inset}, {width / 2, height - 1, 0, -inset}};
+        for (int[] side : sides) {
+            assertEquals("The focus outline must leave the outer edge unchanged",
+                    resting.getPixel(side[0], side[1]), focused.getPixel(side[0], side[1]));
+            assertNotEquals("The focus outline must be visible inside every edge",
+                    resting.getPixel(side[0] + side[2], side[1] + side[3]),
+                    focused.getPixel(side[0] + side[2], side[1] + side[3]));
         }
     }
 

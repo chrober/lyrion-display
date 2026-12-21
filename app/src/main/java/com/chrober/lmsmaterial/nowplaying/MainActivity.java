@@ -15,6 +15,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
@@ -1296,10 +1297,6 @@ public final class MainActivity extends Activity {
         gearButton.setOnClickListener(v -> openSettingsFromDisplay());
 
         playerSwitchButton = new Button(this);
-        playerSwitchButton.setStateListAnimator(null);
-        playerSwitchButton.setElevation(0f);
-        playerSwitchButton.setTranslationZ(0f);
-        playerSwitchButton.setClipToOutline(false);
         playerSwitchButton.setTag("display:player-switch");
         playerSwitchButton.setAllCaps(false);
         playerSwitchButton.setSingleLine(true);
@@ -1588,11 +1585,23 @@ public final class MainActivity extends Activity {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(Color.argb(192, 12, 17, 24));
         shape.setCornerRadius(dp(29));
-        control.setBackground(shape);
+        int inset = dp(2);
+        GradientDrawable outline = new GradientDrawable();
+        outline.setColor(Color.TRANSPARENT);
+        outline.setCornerRadius(dp(29) - inset);
+        outline.setStroke(dp(2), new ColorStateList(
+                new int[][]{{android.R.attr.state_focused}, {}}, new int[]{ACCENT, Color.TRANSPARENT}));
+        LayerDrawable background = new LayerDrawable(new Drawable[]{shape, outline});
+        background.setLayerInset(1, inset, inset, inset, inset);
+        control.setStateListAnimator(null);
+        control.setElevation(0f);
+        control.setTranslationZ(0f);
+        control.setClipToOutline(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) control.setDefaultFocusHighlightEnabled(false);
+        control.setBackground(background);
         control.setFocusable(true);
-        control.setFocusableInTouchMode(true);
+        control.setFocusableInTouchMode(false);
         control.setOnFocusChangeListener((view, focused) -> {
-            shape.setStroke(focused ? dp(2) : 0, ACCENT);
             if (focused) revealGear();
         });
     }
@@ -1731,10 +1740,10 @@ public final class MainActivity extends Activity {
                 boolean wasVisible = displayControls != null && displayControls.isShown();
                 revealGear();
                 if (code == KeyEvent.KEYCODE_DPAD_LEFT && playerSwitchButton != null)
-                    playerSwitchButton.requestFocus();
+                    playerSwitchButton.requestFocusFromTouch();
                 else if (gearButton != null && (!wasVisible || code == KeyEvent.KEYCODE_DPAD_RIGHT
                         || (!gearButton.hasFocus() && !playerSwitchButton.hasFocus())))
-                    gearButton.requestFocus();
+                    gearButton.requestFocusFromTouch();
             }
             return true;
         }
@@ -1746,7 +1755,7 @@ public final class MainActivity extends Activity {
                     else openSettingsFromDisplay();
                 } else {
                     revealGear();
-                    if (gearButton != null) gearButton.requestFocus();
+                    if (gearButton != null) gearButton.requestFocusFromTouch();
                 }
             }
             return true;
