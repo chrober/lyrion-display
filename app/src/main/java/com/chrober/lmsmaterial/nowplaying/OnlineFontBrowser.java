@@ -236,6 +236,7 @@ final class OnlineFontBrowser {
         filterControls.addView(jumpTo,jumpParams);
         header.addView(filterControls,spacedRow(8));
         installedControls=new LinearLayout(activity);
+        installedControls.setBaselineAligned(false);
         selectAll=activity.button("Select all");
         removeSelected=activity.button("Remove selected");
         installedControls.addView(selectAll,new LinearLayout.LayoutParams(0,-2,1));

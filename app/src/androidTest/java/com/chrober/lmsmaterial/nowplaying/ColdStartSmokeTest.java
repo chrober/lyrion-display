@@ -275,7 +275,13 @@ public final class ColdStartSmokeTest {
                             } else {
                                 webViewRequest.countDown();
                             }
-                            if (request.startsWith("GET /material/np-only?player=test-second&"))
+                            if (request.startsWith("GET /material/np-only?")) {
+                                respond(client, "text/html", "<html><body><!-- msk--np-only -->"
+                                        + "<script>location.replace('/material/' + location.search);</script>"
+                                        + "</body></html>");
+                                continue;
+                            }
+                            if (request.startsWith("GET /material/?player=test-second&"))
                                 switchedPlayer.countDown();
                             respond(client, "text/html", "<html><body><div id='app'></div>"
                                     + "<!-- msk--np-only --></body></html>");
