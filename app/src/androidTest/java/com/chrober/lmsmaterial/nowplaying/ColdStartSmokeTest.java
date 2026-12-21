@@ -77,8 +77,11 @@ public final class ColdStartSmokeTest {
             await(scenario, ColdStartSmokeTest::pickerReady);
             scenario.onActivity(activity -> {
                 assertEquals("Living Room", playerSwitch(activity).getText().toString());
-                assertEquals(0, ((AlertDialog) field(activity, "playerPicker"))
-                        .getListView().getCheckedItemPosition());
+                AlertDialog picker = (AlertDialog) field(activity, "playerPicker");
+                Button cancel = picker.getButton(AlertDialog.BUTTON_NEGATIVE);
+                assertTrue("Cancel uses the Settings focus background",
+                    cancel.getBackground() instanceof android.graphics.drawable.StateListDrawable);
+                assertEquals(0, picker.getListView().getCheckedItemPosition());
                 assertEquals("test-player", fixture.prefs.getString("player_id", ""));
             });
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);

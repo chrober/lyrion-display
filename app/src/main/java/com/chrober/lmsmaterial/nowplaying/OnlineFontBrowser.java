@@ -43,23 +43,21 @@ final class OnlineFontBrowser {
     private final java.util.Set<String> marked=new java.util.HashSet<>();
     private final FontPreviewCache previewCache;
     private final Runnable previewTask=this::loadVisiblePreview;
-    private android.widget.CheckBox showPreviews, allowOnline;
+    private android.widget.CheckBox showPreviews, allowOnline, installedOnly;
     private final FontsourceConsent consent;
     private final SessionOptions options;
     private FontsourceClient.Session session;
     private boolean changingPermission, localBusy;
-    private android.widget.Button browseTab,installedTab,selectAll,removeSelected;
+    private android.widget.Button selectAll,removeSelected;
     private LinearLayout installedControls;
     private boolean installedMode;
     private final java.util.Set<String> previewInFlight=new java.util.HashSet<>();
     private android.widget.Button closeButton,refreshButton;
-    private View browseIndicator,installedIndicator;
     private volatile boolean closed;
     private boolean scrolling;
     private int navigationKey=KeyEvent.KEYCODE_UNKNOWN;
     private int consumedNavigationKey=KeyEvent.KEYCODE_UNKNOWN;
     private android.widget.Button jumpTo;
-    private LinearLayout browseControls;
     private String returnFontId;
     private int returnFontTop;
     private boolean sideBySide;
@@ -197,14 +195,10 @@ final class OnlineFontBrowser {
             }
             @Override public void afterTextChanged(Editable value){}
         });
-        LinearLayout tabs=new LinearLayout(activity);
-        browseTab=tab("Browse");
-        installedTab=tab("Installed (0)");
-        browseIndicator=new View(activity);installedIndicator=new View(activity);
-        tabs.addView(tabItem(browseTab,browseIndicator),new LinearLayout.LayoutParams(0,-2,1));
-        tabs.addView(tabItem(installedTab,installedIndicator),new LinearLayout.LayoutParams(0,-2,1));
-        updateTabs();
-        header.addView(tabs,spacedRow(8));
+        installedOnly=new android.widget.CheckBox(activity);
+        updateInstalledCount();
+        activity.styleSettingsCheckbox(installedOnly);
+        header.addView(installedOnly,spacedRow(8));
         search=createTextEditor("Search fonts…","Search fonts");
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         search.setId(View.generateViewId());
@@ -225,22 +219,22 @@ final class OnlineFontBrowser {
         clearParams.setMarginStart(dp(8));
         searchRow.addView(clearSearch,clearParams);
         header.addView(searchRow,spacedRow(8));
-        browseControls=new LinearLayout(activity);
-        browseControls.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        LinearLayout filterControls=new LinearLayout(activity);
+        filterControls.setGravity(android.view.Gravity.CENTER_VERTICAL);
         category=new Spinner(activity);
         category.setContentDescription("Font category");
         ArrayAdapter<String> categories=activity.themedSpinnerAdapter(java.util.Arrays.asList(FontListNavigation.CATEGORY_LABELS));
         categories.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         category.setAdapter(categories);
         category.setSelection(FontListNavigation.categoryIndex(options.category));
-        browseControls.addView(activity.framedControl(category),new LinearLayout.LayoutParams(0,-2,1));
+        filterControls.addView(activity.framedControl(category),new LinearLayout.LayoutParams(0,-2,1));
         jumpTo=activity.button("Jump to…");
         jumpTo.setContentDescription("Jump to font initial");
         jumpTo.setEnabled(false);
         LinearLayout.LayoutParams jumpParams=new LinearLayout.LayoutParams(-2,-2);
         jumpParams.leftMargin=dp(8);
-        browseControls.addView(jumpTo,jumpParams);
-        header.addView(browseControls,spacedRow(8));
+        filterControls.addView(jumpTo,jumpParams);
+        header.addView(filterControls,spacedRow(8));
         installedControls=new LinearLayout(activity);
         selectAll=activity.button("Select all");
         removeSelected=activity.button("Remove selected");
@@ -317,8 +311,7 @@ final class OnlineFontBrowser {
                 requestPermission();
             }else disableOnline();
         });
-        browseTab.setOnClickListener(v -> switchTab(false));
-        installedTab.setOnClickListener(v -> switchTab(true));
+        installedOnly.setOnClickListener(v -> showInstalledOnly(installedOnly.isChecked()));
         showPreviews.setOnCheckedChangeListener((v,checked) -> {
             options.showPreviews=checked;
             if(!checked&&previewText.hasFocus())finishEditor(previewText);
@@ -369,7 +362,7 @@ final class OnlineFontBrowser {
         list.requestFocus();
         if(consent.enabled())refresh(false);
         else {
-            switchTab(true);
+            showInstalledOnly(true);
             loadInstalled();
             if(consent.needsNotice())requestPermission();
         }
@@ -387,42 +380,9 @@ final class OnlineFontBrowser {
         }catch(java.io.IOException unavailable){return FontsourceConsent.NOTICE;}
     }
 
-    private TextView settingsDialogTitle(String value,String tag){
-        TextView title=activity.label(value,28,activity.settingsTextColor(),true);
-        title.setTag(tag);title.setPadding(dp(28),dp(22),dp(28),dp(8));
-        title.setBackgroundColor(activity.settingsBackgroundColor());
-        return title;
-    }
-
-    private void showSettingsDialog(AlertDialog dialog){
-        dialog.show();
-        if(dialog.getWindow()!=null)dialog.getWindow().setBackgroundDrawable(
-                new android.graphics.drawable.ColorDrawable(activity.settingsBackgroundColor()));
-        TextView message=dialog.findViewById(android.R.id.message);
-        if(message!=null){message.setTextColor(activity.settingsTextColor());message.setTextSize(16);}
-        ListView choices=dialog.getListView();
-        if(choices!=null)choices.setBackgroundColor(activity.settingsBackgroundColor());
-        int spacing=dp(4);
-        for(int which:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL,AlertDialog.BUTTON_POSITIVE}){
-            android.widget.Button control=dialog.getButton(which);
-            if(control==null)continue;
-            android.widget.Button styled=activity.button(control.getText().toString());
-            control.setAllCaps(false);control.setTextSize(16);
-            control.setTextColor(styled.getTextColors());control.setBackground(styled.getBackground());
-            if(control.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams){
-                android.view.ViewGroup.MarginLayoutParams params=(android.view.ViewGroup.MarginLayoutParams)control.getLayoutParams();
-                params.setMarginStart(params.getMarginStart()+spacing);
-                params.setMarginEnd(params.getMarginEnd()+spacing);
-                params.topMargin+=spacing;
-                params.bottomMargin+=spacing;
-                control.setLayoutParams(params);
-            }
-        }
-    }
-
     private void showPrivacyInformation() {
         privacyDialog=new AlertDialog.Builder(activity)
-                .setCustomTitle(settingsDialogTitle("Privacy information","font-privacy:title"))
+                .setCustomTitle(activity.settingsDialogTitle("Privacy information","font-privacy:title"))
                 .setMessage(localPrivacyNotice()+"\n\nPublic privacy notice: "+FontsourceConsent.POLICY_URL)
                 .setPositiveButton("Close",null)
                 .setNeutralButton("Open full notice",(d,w)->{
@@ -432,12 +392,12 @@ final class OnlineFontBrowser {
                                 android.net.Uri.parse(FontsourceConsent.POLICY_URL)));
                     }catch(android.content.ActivityNotFoundException unavailable){
                         AlertDialog fallback=new AlertDialog.Builder(activity)
-                                .setCustomTitle(settingsDialogTitle("Privacy notice","font-privacy-fallback:title"))
+                                .setCustomTitle(activity.settingsDialogTitle("Privacy notice","font-privacy-fallback:title"))
                                 .setMessage(FontsourceConsent.POLICY_URL).setPositiveButton("Close",null).create();
-                        showSettingsDialog(fallback);
+                        activity.showSettingsDialog(fallback);
                     }
                 }).create();
-        showSettingsDialog(privacyDialog);
+        activity.showSettingsDialog(privacyDialog);
     }
 
     private static void detach(View view){
@@ -541,7 +501,7 @@ final class OnlineFontBrowser {
                 activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
         if(ime!=null)ime.hideSoftInputFromWindow(editor.getWindowToken(),0);
         if(!visible.isEmpty())list.requestFocus();
-        else if(!installedMode&&category.isShown())category.requestFocus();
+        else if(category.isShown())category.requestFocus();
         else closeButton.requestFocus();
     }
 
@@ -557,7 +517,7 @@ final class OnlineFontBrowser {
 
     private void requestPermission() {
         consent.markSeen();
-        TextView title=settingsDialogTitle("Online fonts","font-consent:title");
+        TextView title=activity.settingsDialogTitle("Online fonts","font-consent:title");
         consentDialog=new AlertDialog.Builder(activity).setCustomTitle(title)
                 .setMessage(FontsourceConsent.NOTICE)
                 .setNegativeButton("Cancel",null)
@@ -568,10 +528,10 @@ final class OnlineFontBrowser {
                     session=consent.session();
                     previewInFlight.clear();previewFailed.clear();incompatible.clear();
                     reflectPermission(true);
-                    switchTab(false);
+                    showInstalledOnly(false);
                     refresh(false);
                 }).create();
-        showSettingsDialog(consentDialog);
+        activity.showSettingsDialog(consentDialog);
     }
 
     private void disableOnline() {
@@ -586,7 +546,7 @@ final class OnlineFontBrowser {
         dialog.setCancelable(true);
         closeButton.setEnabled(true);
         setBusy(false);
-        switchTab(true);
+        showInstalledOnly(true);
         loadInstalled();
     }
 
@@ -631,10 +591,9 @@ final class OnlineFontBrowser {
     private void setBusy(boolean value) {
         busy=value;
         refreshButton.setEnabled(!value&&!installedMode&&online());
-        browseTab.setEnabled(!value&&installedMode);
-        installedTab.setEnabled(!value&&!installedMode);
+        installedOnly.setEnabled(!value);
         allowOnline.setEnabled(!localBusy);
-        jumpTo.setEnabled(!installedMode&&!value&&!visible.isEmpty());
+        jumpTo.setEnabled(!value&&!visible.isEmpty());
         updateChecks();
         if(!value)schedulePreviews();
         // Keep close available during catalogue refresh, but not during installs.
@@ -681,13 +640,15 @@ final class OnlineFontBrowser {
             if(row==null)continue;
             String id=row.optString("id"),name=row.optString("family");
             if(builtIn(id,name)){bundled++;continue;}
-            boolean saved=local.remove(id)!=null;
-            entries.add(new Entry(id,name,row.optString("category"),saved));
+            DownloadedFontStore.Font saved=local.remove(id);
+            String fontCategory=row.optString("category");
+            if(fontCategory.isEmpty()&&saved!=null)fontCategory=saved.category;
+            entries.add(new Entry(id,name,fontCategory,saved!=null));
         }
         // An installed font remains manageable if the catalogue is offline
         // or a family disappears from the current provider listing.
         for(DownloadedFontStore.Font f:local.values())
-            entries.add(new Entry(f.id,f.family,"",true));
+            entries.add(new Entry(f.id,f.family,f.category,true));
         Collections.sort(entries,(a,b)->{
             int cmp=a.name.compareToIgnoreCase(b.name);
             return cmp==0?a.id.compareTo(b.id):cmp;
@@ -697,7 +658,7 @@ final class OnlineFontBrowser {
         for(Entry e:entries){
             if(!e.name.toLowerCase(Locale.ROOT).contains(query))continue;
             if(installedMode&&!e.installed)continue;
-            if(!installedMode&&!"all".equals(selected)&&!selected.equalsIgnoreCase(e.category))continue;
+            if(!"all".equals(selected)&&!selected.equalsIgnoreCase(e.category))continue;
             visible.add(e);
             if(installedMode) {
                 String active=activity.getSharedPreferences("material_now_playing",0)
@@ -713,8 +674,8 @@ final class OnlineFontBrowser {
         }
         adapter.setNotifyOnChange(false);
         adapter.clear();adapter.addAll(labels);adapter.notifyDataSetChanged();
-        installedTab.setText("Installed ("+installed.size()+")");
-        jumpTo.setEnabled(!installedMode&&!busy&&!visible.isEmpty());
+        updateInstalledCount();
+        jumpTo.setEnabled(!busy&&!visible.isEmpty());
         if(installedMode) {
             countStatus.setVisibility(View.GONE);
             setNotice(installed.size()+" downloaded fonts · "+formatBytes(totalBytes())
@@ -738,7 +699,7 @@ final class OnlineFontBrowser {
     private void updateBrowseRow(Entry entry,boolean installedNow) {
         entry.installed=installedNow;
         for(Entry e:visible)if(e.id.equals(entry.id))e.installed=installedNow;
-        installedTab.setText("Installed ("+installed.size()+")");
+        updateInstalledCount();
         if(installedMode){filter();return;}
         for(int i=0;i<list.getChildCount();i++){
             int position=list.getFirstVisiblePosition()+i;
@@ -813,49 +774,18 @@ final class OnlineFontBrowser {
         };
     }
 
-    private android.widget.Button tab(String label){
-        android.widget.Button button=new android.widget.Button(activity);
-        button.setAllCaps(false);button.setText(label);button.setTextSize(16);
-        button.setTextColor(activity.settingsTextColor());
-        android.graphics.drawable.StateListDrawable background=new android.graphics.drawable.StateListDrawable();
-        android.graphics.drawable.GradientDrawable focused=new android.graphics.drawable.GradientDrawable();
-        focused.setColor((activity.settingsAccentColor() & 0x00ffffff) | 0x33000000);
-        focused.setCornerRadius(dp(6));
-        background.addState(new int[]{android.R.attr.state_focused},focused);
-        background.addState(new int[]{},new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
-        button.setBackground(background);
-        button.setMinHeight(dp(44));
-        button.setAccessibilityDelegate(new View.AccessibilityDelegate(){
-            @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info){
-                super.onInitializeAccessibilityNodeInfo(host,info);
-                info.setClassName("android.app.ActionBar$Tab");
-                info.setSelected(host.isSelected());
-            }
-        });
-        return button;
-    }
-    private View tabItem(android.widget.Button tab,View indicator){
-        LinearLayout item=new LinearLayout(activity);item.setOrientation(LinearLayout.VERTICAL);
-        item.addView(tab,new LinearLayout.LayoutParams(-1,-2));
-        item.addView(indicator,new LinearLayout.LayoutParams(-1,dp(3)));
-        return item;
-    }
-    private void updateTabs(){
-        if(browseTab==null||installedTab==null||browseIndicator==null||installedIndicator==null)return;
-        browseTab.setSelected(!installedMode);installedTab.setSelected(installedMode);
-        browseIndicator.setBackgroundColor(!installedMode?activity.settingsAccentColor():android.graphics.Color.TRANSPARENT);
-        installedIndicator.setBackgroundColor(installedMode?activity.settingsAccentColor():android.graphics.Color.TRANSPARENT);
+    private void updateInstalledCount(){
+        installedOnly.setText("Only installed ("+installed.size()+")");
     }
 
-    private void switchTab(boolean installedOnly) {
-        if(busy||installedMode==installedOnly)return;
-        installedMode=installedOnly;
+    private void showInstalledOnly(boolean value) {
+        if(busy||installedMode==value)return;
+        installedMode=value;
+        installedOnly.setChecked(value);
         previewFailed.clear();incompatible.clear();
-        updateTabs();
         returnFontId=null;
         marked.clear();previewHandler.removeCallbacks(previewTask);
         navigationKey=KeyEvent.KEYCODE_UNKNOWN;consumedNavigationKey=KeyEvent.KEYCODE_UNKNOWN;
-        browseControls.setVisibility(installedMode?View.GONE:View.VISIBLE);
         installedControls.setVisibility(installedMode?View.VISIBLE:View.GONE);
         adapter=installedMode?newInstalledAdapter():newBrowseAdapter();
         list.setChoiceMode(installedMode?ListView.CHOICE_MODE_MULTIPLE:ListView.CHOICE_MODE_NONE);
@@ -880,7 +810,7 @@ final class OnlineFontBrowser {
         if(busy||marked.isEmpty())return;
         List<String> ids=new ArrayList<>(marked);
         AlertDialog confirm=new AlertDialog.Builder(activity)
-                .setCustomTitle(settingsDialogTitle("Remove "+ids.size()+" downloaded fonts?","font-remove:title"))
+                .setCustomTitle(activity.settingsDialogTitle("Remove "+ids.size()+" downloaded fonts?","font-remove:title"))
                 .setMessage("If the active font is removed, Material Skin's default font will be used.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{
                     localBusy=true;setBusy(true);dialog.setCancelable(false);
@@ -901,7 +831,7 @@ final class OnlineFontBrowser {
                         });
                     });
                 }).create();
-            showSettingsDialog(confirm);
+            activity.showSettingsDialog(confirm);
     }
 
     private List<String> visibleNames(){
@@ -911,33 +841,26 @@ final class OnlineFontBrowser {
     }
 
     private void chooseInitial(){
-        if(busy||installedMode||visible.isEmpty())return;
+        if(busy||visible.isEmpty())return;
         List<String> letters=FontListNavigation.initials(visibleNames());
-        String[] choices=letters.toArray(new String[0]);
         int selected=list.getSelectedItemPosition();
         if(selected<0)selected=list.getFirstVisiblePosition();
         int checked=selected>=0&&selected<visible.size()
                 ?letters.indexOf(FontListNavigation.initial(visible.get(selected).name)):-1;
-        ArrayAdapter<String> initials=new ArrayAdapter<String>(activity,android.R.layout.select_dialog_singlechoice,
-                android.R.id.text1,choices){
-            @Override public View getView(int position,View recycled,android.view.ViewGroup parent){
-                View row=super.getView(position,recycled,parent);
-                TextView label=row.findViewById(android.R.id.text1);
-                label.setTextColor(activity.settingsTextColor());
-                return row;
-            }
-        };
-        AlertDialog jump=new AlertDialog.Builder(activity).setCustomTitle(settingsDialogTitle("Jump to","font-jump:title"))
-                .setSingleChoiceItems(initials,checked,(d,which)->{
+        AlertDialog jump=new AlertDialog.Builder(activity).setCustomTitle(activity.settingsDialogTitle("Jump to","font-jump:title"))
+                .setSingleChoiceItems(activity.settingsChoiceAdapter(letters),checked,(d,which)->{
                     d.dismiss();
-                    int target=FontListNavigation.firstForInitial(visibleNames(),choices[which]);
+                    int target=FontListNavigation.firstForInitial(visibleNames(),letters.get(which));
                     if(target>=0){
                         returnFontId=null; // An explicit alphabet jump supersedes the saved row.
                         list.requestFocus();
                         moveTo(target);
                     }
                 }).setNegativeButton("Cancel",null).create();
-            showSettingsDialog(jump);
+        activity.showSettingsDialog(jump);
+        android.view.Window window=jump.getWindow();
+        if(sideBySide&&letters.size()>3&&window!=null)
+            window.setLayout(window.getAttributes().width,android.view.ViewGroup.LayoutParams.MATCH_PARENT);
     }
 
     private void moveTo(int target){
@@ -975,8 +898,8 @@ final class OnlineFontBrowser {
     }
 
     private boolean focusListControl(boolean left){
-        View preferred=installedMode?(left?selectAll:removeSelected):(left?jumpTo:category);
-        View alternate=installedMode?(left?removeSelected:selectAll):(left?category:jumpTo);
+        View preferred=left?jumpTo:category;
+        View alternate=left?category:jumpTo;
         rememberListSelection();
         for(View target:new View[]{preferred,alternate,search}){
             if(target.isShown()&&target.isEnabled()&&target.isFocusable()&&target.requestFocus())
@@ -1114,7 +1037,7 @@ final class OnlineFontBrowser {
         setNotice("Downloading "+entry.name+"…");
         WORKER.execute(() -> {
             try{
-                DownloadedFontStore.Font font=store.install(plan,request,(done,total)->
+                DownloadedFontStore.Font font=store.install(plan,entry.category,request,(done,total)->
                         postOnline(request,() -> setNotice("Downloading "+entry.name+" · "+done+"/"+total+" files")));
                 List<DownloadedFontStore.Font> saved=store.installed();
                 long bytes=store.size(font.id);
@@ -1134,7 +1057,7 @@ final class OnlineFontBrowser {
     }
     private void manage(Entry entry) {
         AlertDialog confirm=new AlertDialog.Builder(activity)
-                .setCustomTitle(settingsDialogTitle("Remove "+entry.name+"?","font-remove:title"))
+                .setCustomTitle(activity.settingsDialogTitle("Remove "+entry.name+"?","font-remove:title"))
                 .setMessage("Remove this downloaded font? If it is the active font, Material Skin's default will be used.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{
                     localBusy=true;setBusy(true);
@@ -1156,6 +1079,6 @@ final class OnlineFontBrowser {
                         });
                     });
                 }).create();
-            showSettingsDialog(confirm);
+            activity.showSettingsDialog(confirm);
     }
 }

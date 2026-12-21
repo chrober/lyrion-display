@@ -12,6 +12,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
@@ -1648,7 +1649,8 @@ public final class MainActivity extends Activity {
     private void showPlayerPicker() {
         if (!displayVisible || browserServer == null || playerPicker != null) return;
         handler.removeCallbacks(hideGear);
-        AlertDialog picker = new AlertDialog.Builder(this).setTitle("Switch player")
+        AlertDialog picker = new AlertDialog.Builder(this)
+            .setCustomTitle(settingsDialogTitle("Switch player", "display:player-picker-title"))
                 .setSingleChoiceItems(new String[0], -1, null)
                 .setNegativeButton(android.R.string.cancel, null).create();
         playerPicker = picker;
@@ -1665,7 +1667,7 @@ public final class MainActivity extends Activity {
             playerPicker = null;
             if (displayVisible && displayControls != null && displayControls.isShown()) revealGear();
         });
-        picker.show();
+        showSettingsDialog(picker);
         loadDisplayPlayers(true);
         updatePlayerPicker();
     }
@@ -1673,15 +1675,16 @@ public final class MainActivity extends Activity {
     private void updatePlayerPicker() {
         AlertDialog picker = playerPicker;
         if (picker == null || !picker.isShowing()) return;
+        TextView title = picker.getWindow().getDecorView().findViewWithTag("display:player-picker-title");
         ListView choices = picker.getListView();
         if (playerLookupPending || playerLookupError != null || displayPlayers.isEmpty()) {
-            picker.setTitle(playerLookupPending ? "Loading players…" : playerLookupError != null
+            title.setText(playerLookupPending ? "Loading players…" : playerLookupError != null
                     ? "Could not load players" : "No players available");
-                choices.setOnItemClickListener(null);
+            choices.setOnItemClickListener(null);
             choices.setAdapter(null);
             return;
         }
-        picker.setTitle("Switch player");
+        title.setText("Switch player");
         String activePlayer = prefs.getString(KEY_PLAYER, "");
         List<LyrionPlayers.Player> options = displayPlayers;
         int selected = -1;
@@ -1690,7 +1693,7 @@ public final class MainActivity extends Activity {
             if (player.id.equals(activePlayer)) selected = names.size();
             names.add(player.toString());
         }
-        choices.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_single_choice, names));
+        choices.setAdapter(settingsChoiceAdapter(names));
         choices.clearChoices();
         if (selected >= 0) {
             choices.setItemChecked(selected, true);
@@ -1814,6 +1817,58 @@ public final class MainActivity extends Activity {
                 },
                 new int[]{blend(BG, TEXT, 0.45f), onAccent, onAccent, TEXT}));
         return button;
+    }
+
+    TextView settingsDialogTitle(String value, String tag) {
+        TextView title = label(value, 28, settingsTextColor(), true);
+        title.setTag(tag);
+        title.setPadding(dp(28), dp(22), dp(28), dp(8));
+        title.setBackgroundColor(settingsBackgroundColor());
+        return title;
+    }
+
+    ArrayAdapter<String> settingsChoiceAdapter(List<String> labels) {
+        return new ArrayAdapter<String>(this, android.R.layout.select_dialog_singlechoice,
+                android.R.id.text1, labels) {
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                View row = super.getView(position, recycled, parent);
+                TextView label = row.findViewById(android.R.id.text1);
+                label.setTextColor(settingsTextColor());
+                return row;
+            }
+        };
+    }
+
+    void showSettingsDialog(AlertDialog dialog) {
+        dialog.show();
+        if (dialog.getWindow() != null)
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(settingsBackgroundColor()));
+        TextView message = dialog.findViewById(android.R.id.message);
+        if (message != null) {
+            message.setTextColor(settingsTextColor());
+            message.setTextSize(16);
+        }
+        ListView choices = dialog.getListView();
+        if (choices != null) choices.setBackgroundColor(settingsBackgroundColor());
+        int spacing = dp(4);
+        for (int which : new int[]{AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL,
+                AlertDialog.BUTTON_POSITIVE}) {
+            Button control = dialog.getButton(which);
+            if (control == null) continue;
+            Button styled = button(control.getText().toString());
+            control.setAllCaps(false);
+            control.setTextSize(16);
+            control.setTextColor(styled.getTextColors());
+            control.setBackground(styled.getBackground());
+            if (control.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) control.getLayoutParams();
+                params.setMarginStart(params.getMarginStart() + spacing);
+                params.setMarginEnd(params.getMarginEnd() + spacing);
+                params.topMargin += spacing;
+                params.bottomMargin += spacing;
+                control.setLayoutParams(params);
+            }
+        }
     }
 
     private void resolveThemePalette() {

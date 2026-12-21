@@ -129,8 +129,10 @@ public final class OnlineFontStorageTest {
                 });fail();
             }catch(IOException expected){}
             assertTrue(store.installed().isEmpty());
-            assertEquals("online:abel",store.install("abel",provider).key());
+            DownloadedFontStore.Plan plan=DownloadedFontStore.prepare("abel",provider);
+            assertEquals("online:abel",store.install(plan,"sans-serif",provider,(completed,total)->{}).key());
             DownloadedFontStore reopened=new DownloadedFontStore(dir);
+            assertEquals("sans-serif",reopened.selected("online:abel").category);
             String css=reopened.css("online:abel");
             assertTrue(css.contains("#np-track-info{font-family:LyrionOnline-abel"));
             assertTrue(css.contains("unicode-range:U+0000-00FF"));

@@ -21,10 +21,10 @@ final class DownloadedFontStore {
     DownloadedFontStore(File files) { root = new File(files, "downloaded-fonts"); }
 
     static final class Font {
-        final String id, family, version;
+        final String id, family, version, category;
         final JSONArray faces;
-        Font(String id, String family, String version, JSONArray faces) {
-            this.id=id; this.family=family; this.version=version; this.faces=faces;
+        Font(String id, String family, String version, String category, JSONArray faces) {
+            this.id=id; this.family=family; this.version=version; this.category=category; this.faces=faces;
         }
         String key() { return KEY_PREFIX + id; }
     }
@@ -110,7 +110,7 @@ final class DownloadedFontStore {
                             ||!new File(dir,name).isFile()) return null;
                 }
             }
-            return new Font(id,family,version,faces);
+            return new Font(id,family,version,data.optString("category",""),faces);
         } catch(Exception invalid) { return null; }
     }
 
@@ -306,10 +306,10 @@ final class DownloadedFontStore {
     interface Progress { void downloaded(int completed, int total); }
 
     synchronized Font install(Plan plan, FontsourceClient.Transport transport) throws Exception {
-        return install(plan,transport,(completed,total)->{});
+        return install(plan,"",transport,(completed,total)->{});
     }
 
-    synchronized Font install(Plan plan, FontsourceClient.Transport transport, Progress progress) throws Exception {
+    synchronized Font install(Plan plan, String category, FontsourceClient.Transport transport, Progress progress) throws Exception {
         String id=plan.id, family=plan.family, version=plan.version;
         Font existing=load(id);
         if(existing!=null) return existing;
@@ -342,6 +342,7 @@ final class DownloadedFontStore {
             write(new File(staging,"LICENSE"),license);
             JSONObject metadata=new JSONObject();
             metadata.put("id",id);metadata.put("family",family);metadata.put("version",version);metadata.put("faces",faces);
+            if(FontListNavigation.categoryIndex(category)>0)metadata.put("category",category);
             write(new File(staging,"font.json"),metadata.toString().getBytes(StandardCharsets.UTF_8));
             File dest=new File(root,id);
             if(dest.exists()&&!delete(dest)) throw new IOException("Cannot replace incomplete font");

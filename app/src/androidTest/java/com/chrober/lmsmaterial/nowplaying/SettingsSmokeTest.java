@@ -690,8 +690,7 @@ public final class SettingsSmokeTest {
                 Button jump=fontBrowserField(b,"jumpTo",Button.class);
                 android.widget.Spinner category=fontBrowserField(b,"category",android.widget.Spinner.class);
                 TextView count=fontBrowserField(b,"countStatus",TextView.class);
-                Button installed=fontBrowserField(b,"installedTab",Button.class);
-                Button browse=fontBrowserField(b,"browseTab",Button.class);
+                android.widget.CheckBox installed=fontBrowserField(b,"installedOnly",android.widget.CheckBox.class);
                 Button selectAll=fontBrowserField(b,"selectAll",Button.class);
                 Button remove=fontBrowserField(b,"removeSelected",Button.class);
                 android.widget.CheckBox previews=fontBrowserField(b,"showPreviews",android.widget.CheckBox.class);
@@ -746,7 +745,7 @@ public final class SettingsSmokeTest {
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
                         assertEquals("80 shown · 81 catalogue · 1 built in",count.getText().toString());
-                        assertTrue(browse.isSelected());assertFalse(installed.isSelected());
+                        assertFalse(installed.isChecked());
                         int height=Math.round(520*a.getResources().getDisplayMetrics().density);
                         dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,height);
                         assertTrue(list.requestFocus());list.setSelection(0);
@@ -834,8 +833,14 @@ public final class SettingsSmokeTest {
                     scenario.onActivity(a->{
                         assertEquals(35,list.getSelectedItemPosition());
                         assertEquals(top[0],list.getSelectedView().getTop());
+                        search.setText("Navigation Font 0");
                         installed.performClick();
-                        assertTrue(installed.isSelected());assertFalse(browse.isSelected());
+                        assertTrue(installed.isChecked());
+                        assertEquals("Only installed (3)",installed.getText().toString());
+                        assertEquals("Navigation Font 0",search.getText().toString());
+                        assertTrue(category.isShown());
+                        assertTrue(jump.isShown());
+                        assertTrue(jump.isEnabled());
                         assertEquals(3,list.getCount());
                         assertTrue(list.requestFocus());
                         list.setSelection(1);
@@ -843,7 +848,7 @@ public final class SettingsSmokeTest {
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
                         fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_LEFT);
-                        assertTrue(selectAll.hasFocus());
+                        assertTrue(jump.hasFocus());
                         assertTrue(list.requestFocus());
                     });
                     instrumentation.waitForIdleSync();
@@ -851,15 +856,20 @@ public final class SettingsSmokeTest {
                         assertEquals(1,list.getSelectedItemPosition());
                         assertFalse(remove.isEnabled());
                         fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
-                        assertTrue("Disabled Remove selected falls back to Select all",selectAll.hasFocus());
-                        selectAll.performClick();
-                        assertTrue(remove.isEnabled());
-                        assertTrue(list.requestFocus());
+                        assertTrue("Right still focuses category",category.hasFocus());
+                        category.setSelection(FontListNavigation.categoryIndex("display"));
                     });
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
-                        fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
-                        assertTrue("Right must focus enabled Remove selected",remove.hasFocus());
+                        assertEquals("Category also filters installed fonts",0,list.getCount());
+                        assertFalse(jump.isEnabled());
+                        category.setSelection(FontListNavigation.categoryIndex("serif"));
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertEquals(3,list.getCount());
+                        selectAll.performClick();
+                        assertTrue(remove.isEnabled());
                         search.setText("Navigation Font 01");
                         assertEquals(1,list.getCount());
                         assertEquals("Remove selected (1)",remove.getText().toString());
@@ -969,7 +979,7 @@ public final class SettingsSmokeTest {
                         assertEquals(View.VISIBLE,previews.getVisibility());previews.setChecked(true);
                         assertEquals(View.VISIBLE,previewFrame.getVisibility());
                         assertTrue(previewFrame.findViewWithTag("font-preview:label").isShown());
-                        assertTrue(installed.isSelected());
+                        assertTrue(installed.isChecked());
                     });
                     boolean[] localPreview={false};
                     for(int i=0;i<100&&!localPreview[0];i++){
@@ -1004,7 +1014,8 @@ public final class SettingsSmokeTest {
                         assertFalse(previewText.hasFocus());
                     });
                     scenario.onActivity(a->{
-                        browse.performClick();assertTrue(browse.isSelected());
+                        installed.performClick();assertFalse(installed.isChecked());
+                        assertEquals(FontListNavigation.categoryIndex("serif"),category.getSelectedItemPosition());
                         assertEquals(View.VISIBLE,previews.getVisibility());
                         search.setText("Navigation Font 10");
                     });
@@ -1162,7 +1173,7 @@ public final class SettingsSmokeTest {
             org.json.JSONArray fonts=new org.json.JSONArray();
             for(int i=0;i<20;i++)fonts.put(new org.json.JSONObject()
                     .put("id",String.format(java.util.Locale.ROOT,"side-test-%02d",i))
-                    .put("family",String.format(java.util.Locale.ROOT,"Side Test %02d",i))
+                    .put("family",(char)('A'+i)+" Side Test")
                     .put("type","google").put("category","serif"));
             new FontCatalogueCache(context.getFilesDir()).refresh((u,t,l)->
                     new FontsourceClient.Response(200,"side-test",fonts.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),
@@ -1199,8 +1210,7 @@ public final class SettingsSmokeTest {
                 View previewFrame=fontBrowserField(b,"previewTextFrame",View.class);
                 TextView count=fontBrowserField(b,"countStatus",TextView.class);
                 View privacy=fontBrowserField(b,"allowOnline",View.class);
-                Button installed=fontBrowserField(b,"installedTab",Button.class);
-                Button browse=fontBrowserField(b,"browseTab",Button.class);
+                android.widget.CheckBox installed=fontBrowserField(b,"installedOnly",android.widget.CheckBox.class);
                 try{
                     boolean[] ready={false};
                     for(int i=0;i<100&&!ready[0];i++){
@@ -1212,7 +1222,7 @@ public final class SettingsSmokeTest {
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
                         android.graphics.Rect listRect=new android.graphics.Rect();assertTrue(list.getGlobalVisibleRect(listRect));
-                        for(View control:new View[]{privacy,browse,installed,search,category,jump,previews}){
+                        for(View control:new View[]{privacy,installed,search,category,jump,previews}){
                             android.graphics.Rect rect=new android.graphics.Rect();
                             assertTrue("Control must be visible",control.getGlobalVisibleRect(rect));
                             assertEquals("Control must not be clipped",control.getHeight(),rect.height());
@@ -1245,7 +1255,7 @@ public final class SettingsSmokeTest {
                         android.graphics.Rect field=new android.graphics.Rect(),checkbox=new android.graphics.Rect(),tab=new android.graphics.Rect();
                         assertTrue(previewText.getGlobalVisibleRect(field));
                         assertTrue(previews.getGlobalVisibleRect(checkbox));
-                        assertTrue(browse.getGlobalVisibleRect(tab));
+                        assertTrue(installed.getGlobalVisibleRect(tab));
                         assertTrue("Preview field follows checkbox",field.top>=checkbox.bottom);
                         assertTrue("Preview field precedes tabs",field.bottom<=tab.top);
                         assertFalse("TV controls must fit with preview input",header.canScrollVertically(1));
@@ -1257,6 +1267,29 @@ public final class SettingsSmokeTest {
                         fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_LEFT);
                         assertTrue("Left must focus Jump to",jump.hasFocus());
                     });
+                    instrumentation.waitForIdleSync();
+                    android.app.UiAutomation automation=instrumentation.getUiAutomation();
+                    try{
+                        automation.executeAndWaitForEvent(
+                            ()->instrumentation.runOnMainSync(jump::performClick),
+                            event->event.getEventType()==android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                                &&android.text.TextUtils.equals(context.getPackageName(),event.getPackageName()),5000).recycle();
+                        instrumentation.waitForIdleSync();
+                        android.view.accessibility.AccessibilityNodeInfo picker=automation.getRootInActiveWindow();
+                        assertNotNull("Jump to must open a new window",picker);
+                        int visibleLetters=0;
+                        for(char letter='A';letter<='T';letter++){
+                            String text=String.valueOf(letter);
+                            for(android.view.accessibility.AccessibilityNodeInfo node:picker.findAccessibilityNodeInfosByText(text)){
+                                if(text.contentEquals(node.getText()==null?"":node.getText())&&node.isVisibleToUser())visibleLetters++;
+                                node.recycle();
+                            }
+                        }
+                        picker.recycle();
+                        assertTrue("Jump to should show several initials without scrolling: "+visibleLetters,visibleLetters>=4);
+                    }finally{
+                        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                    }
                     instrumentation.waitForIdleSync();
                     instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
                     instrumentation.waitForIdleSync();
@@ -1294,8 +1327,8 @@ public final class SettingsSmokeTest {
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
                         assertTrue(list.hasFocus());assertEquals(8,list.getSelectedItemPosition());
-                        installed.performClick();assertTrue(installed.isSelected());
-                        browse.performClick();assertTrue(browse.isSelected());
+                        installed.performClick();assertTrue(installed.isChecked());
+                        installed.performClick();assertFalse(installed.isChecked());
                         assertTrue(search.requestFocus());
                     });
                     instrumentation.waitForIdleSync();
