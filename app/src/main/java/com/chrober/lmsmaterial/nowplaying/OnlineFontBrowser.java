@@ -243,7 +243,6 @@ final class OnlineFontBrowser {
         removeParams.leftMargin=dp(8);
         installedControls.addView(removeSelected,removeParams);
         installedControls.setVisibility(View.GONE);
-        header.addView(installedControls,spacedRow(8));
         countStatus=activity.label("",14,activity.settingsSecondaryColor(),false);
         countStatus.setVisibility(View.GONE);
         header.addView(countStatus,spacedRow(8));
@@ -258,6 +257,7 @@ final class OnlineFontBrowser {
         list.setId(View.generateViewId());
         adapter=newBrowseAdapter();
         list.setAdapter(adapter);
+        content.addView(installedControls,spacedRow(8));
         content.addView(list,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout actions=new LinearLayout(activity);
         refreshButton=activity.button("Refresh");closeButton=activity.button("Close");
@@ -268,7 +268,7 @@ final class OnlineFontBrowser {
         content.addView(actions,spacedRow(8));
         LinearLayout listPanel=new LinearLayout(activity);
         listPanel.setOrientation(LinearLayout.VERTICAL);
-        Runnable reflow=() -> reflowLayout(root,content,headerScroll,heading,listPanel,actions,privacy);
+        Runnable reflow=() -> reflowLayout(root,content,headerScroll,header,heading,listPanel,actions,privacy);
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,oright,obottom)->reflow.run());
         root.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus,newFocus)->{
             // Avoid reparenting a focused editor while the IME is open.
@@ -406,7 +406,7 @@ final class OnlineFontBrowser {
     }
 
     private void reflowLayout(android.widget.FrameLayout root,LinearLayout content,
-            android.widget.ScrollView headerScroll,TextView heading,LinearLayout listPanel,
+            android.widget.ScrollView headerScroll,LinearLayout header,TextView heading,LinearLayout listPanel,
             LinearLayout actions,android.widget.Button privacy){
         if(closed||root.getWidth()<=0||root.getHeight()<=0||(search!=null&&search.hasFocus())||(previewText!=null&&previewText.hasFocus()))return;
         float density=activity.getResources().getDisplayMetrics().density;
@@ -426,6 +426,7 @@ final class OnlineFontBrowser {
         View row=list.getSelectedView();
         int offset=row==null?0:row.getTop()-list.getPaddingTop();
         sideBySide=side;appliedSideBySide=side;
+        detach(installedControls);
         detach(heading);detach(headerScroll);detach(list);detach(actions);detach(listPanel);
         content.removeAllViews();listPanel.removeAllViews();
         privacy.setText(side?"Privacy":"Privacy information");
@@ -438,6 +439,7 @@ final class OnlineFontBrowser {
         removeSelected.setNextFocusRightId(right);
         if(side){
             content.setOrientation(LinearLayout.HORIZONTAL);
+            header.addView(installedControls,header.indexOfChild(countStatus),spacedRow(8));
             LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-1,0.44f);
             left.rightMargin=dp(16);
             content.addView(headerScroll,left);
@@ -449,6 +451,7 @@ final class OnlineFontBrowser {
             content.setOrientation(LinearLayout.VERTICAL);
             content.addView(heading,new LinearLayout.LayoutParams(-1,-2));
             content.addView(headerScroll,new LinearLayout.LayoutParams(-1,-2));
+            content.addView(installedControls,spacedRow(8));
             content.addView(list,new LinearLayout.LayoutParams(-1,0,1));
             content.addView(actions,spacedRow(8));
         }
@@ -716,8 +719,13 @@ final class OnlineFontBrowser {
     private ArrayAdapter<String> newBrowseAdapter() {
         return new ArrayAdapter<String>(activity,android.R.layout.simple_list_item_2,android.R.id.text1,
                 new ArrayList<String>()){
+            private int previewMinHeight;
+
             @Override public View getView(int pos,View recycled,android.view.ViewGroup parent){
                 View row=super.getView(pos,recycled,parent);
+                if(recycled==null)previewMinHeight=row.getMinimumHeight();
+                boolean previews=showPreviews.isChecked();
+                row.setMinimumHeight(previews?previewMinHeight:dp(40));
                 TextView sample=row.findViewById(android.R.id.text2);
                 Entry entry=pos<visible.size()?visible.get(pos):null;
                 TextView name=row.findViewById(android.R.id.text1);
@@ -725,8 +733,8 @@ final class OnlineFontBrowser {
                 sample.setTextColor(activity.settingsSecondaryColor());
                 if(entry!=null)name.setText(browseLabel(entry));
                 sample.setTypeface(android.graphics.Typeface.DEFAULT);
-                sample.setVisibility(showPreviews.isChecked()?View.VISIBLE:View.GONE);
-                if(entry!=null&&showPreviews.isChecked()){
+                sample.setVisibility(previews?View.VISIBLE:View.GONE);
+                if(entry!=null&&previews){
                     android.graphics.Typeface face=previewFaces.get(entry.id);
                     if(face!=null){sample.setTypeface(face);sample.setText(options.previewText);sample.setTextSize(20);}
                     else {sample.setTextSize(14);sample.setText(incompatible.contains(entry.id)
@@ -746,7 +754,7 @@ final class OnlineFontBrowser {
             name=new android.widget.CheckedTextView(activity);
             android.content.res.TypedArray indicator=activity.obtainStyledAttributes(new int[]{android.R.attr.listChoiceIndicatorMultiple});
             try{name.setCheckMarkDrawable(indicator.getDrawable(0));}finally{indicator.recycle();}
-            name.setTextColor(activity.settingsTextColor());name.setTextSize(16);name.setMinHeight(dp(48));
+            name.setTextColor(activity.settingsTextColor());name.setTextSize(16);
             name.setPadding(dp(16),dp(8),dp(16),dp(8));
             sample=new TextView(activity);sample.setId(android.R.id.text2);sample.setTextColor(activity.settingsSecondaryColor());
             sample.setPadding(dp(16),0,dp(16),dp(8));
@@ -762,8 +770,10 @@ final class OnlineFontBrowser {
             @Override public View getView(int pos,View recycled,android.view.ViewGroup parent){
                 InstalledRow row=recycled instanceof InstalledRow?(InstalledRow)recycled:new InstalledRow();
                 Entry entry=pos<visible.size()?visible.get(pos):null;
+                boolean previews=showPreviews.isChecked();
                 row.name.setText(getItem(pos));row.setChecked(entry!=null&&marked.contains(entry.id));
-                row.sample.setVisibility(showPreviews.isChecked()?View.VISIBLE:View.GONE);
+                row.name.setMinHeight(dp(previews?48:40));
+                row.sample.setVisibility(previews?View.VISIBLE:View.GONE);
                 android.graphics.Typeface face=entry==null?null:previewFaces.get(entry.id);
                 row.sample.setTypeface(face==null?android.graphics.Typeface.DEFAULT:face);
                 row.sample.setTextSize(face==null?14:20);

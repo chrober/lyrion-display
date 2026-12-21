@@ -731,6 +731,7 @@ public final class SettingsSmokeTest {
                     assertTrue("Fixture catalogue did not load",ready[0]);
                     scenario.onActivity(a->{
                         assertEquals("80 shown · 81 catalogue · 1 built in",count.getText().toString());
+                        assertCompactFontRow(list);
                         category.setSelection(2); // Serif
                     });
                     instrumentation.waitForIdleSync();
@@ -854,6 +855,7 @@ public final class SettingsSmokeTest {
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
                         assertEquals(1,list.getSelectedItemPosition());
+                        assertCompactFontRow(list);
                         assertFalse(remove.isEnabled());
                         fontBrowserKey(dialog,android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
                         assertTrue("Right still focuses category",category.hasFocus());
@@ -868,6 +870,18 @@ public final class SettingsSmokeTest {
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
                         assertEquals(3,list.getCount());
+                        if(fontHeaderScroll(search).getParent()==list.getParent()){
+                            assertSame("Installed actions must be outside the clipped header",
+                                    list.getParent(),selectAll.getParent().getParent());
+                            android.graphics.Rect listRect=new android.graphics.Rect();
+                            assertTrue(list.getGlobalVisibleRect(listRect));
+                            for(Button control:new Button[]{selectAll,remove}){
+                                android.graphics.Rect rect=new android.graphics.Rect();
+                                assertTrue(control.getGlobalVisibleRect(rect));
+                                assertEquals("Installed action must not be clipped",control.getHeight(),rect.height());
+                                assertTrue("Installed action must stay above the list",rect.bottom<=listRect.top);
+                            }
+                        }
                         selectAll.performClick();
                         assertTrue(remove.isEnabled());
                         search.setText("Navigation Font 01");
@@ -1147,6 +1161,23 @@ public final class SettingsSmokeTest {
         }
     }
 
+        private static void assertCompactFontRow(android.widget.ListView list){
+        View row=list.getAdapter().getView(0,null,list);
+        assertEquals(View.GONE,row.findViewById(android.R.id.text2).getVisibility());
+        float density=list.getResources().getDisplayMetrics().density;
+        row.measure(View.MeasureSpec.makeMeasureSpec(Math.round(600*density),View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+        assertEquals("Rows without previews should have the same compact height",
+            Math.round(40*density),row.getMeasuredHeight());
+        }
+
+        private static android.widget.ScrollView fontHeaderScroll(EditText search){
+        android.view.ViewParent parent=search.getParent();
+        while(parent!=null&&!(parent instanceof android.widget.ScrollView))parent=parent.getParent();
+        assertNotNull("Search must belong to a scrollable header",parent);
+        return (android.widget.ScrollView)parent;
+    }
+
     @Test public void fontManagerShowsSideControlsOnShortLandscape() throws Exception {
         Context context=ApplicationProvider.getApplicationContext();
         android.util.DisplayMetrics metrics=context.getResources().getDisplayMetrics();
@@ -1238,19 +1269,19 @@ public final class SettingsSmokeTest {
                         int gap=Math.round(8*a.getResources().getDisplayMetrics().density);
                         assertTrue("Search and category need vertical separation",categoryFrame.top-searchFrame.bottom>=gap-1);
                         assertTrue("Category and Jump need horizontal separation",jumpRect.left-categoryFrame.right>=gap-1);
-                        android.widget.ScrollView header=(android.widget.ScrollView)search.getParent().getParent().getParent();
+                        android.widget.ScrollView header=fontHeaderScroll(search);
                         assertFalse("Normal TV controls must fit without scrolling",header.canScrollVertically(1));
                         assertTrue(list.requestFocus());list.setSelectionFromTop(8,0);
                     });
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
-                        android.widget.ScrollView header=(android.widget.ScrollView)search.getParent().getParent().getParent();
+                        android.widget.ScrollView header=fontHeaderScroll(search);
                         assertFalse("Full catalogue counts must fit after layout",header.canScrollVertically(1));
                         previews.setChecked(true);
                     });
                     instrumentation.waitForIdleSync();
                     scenario.onActivity(a->{
-                        android.widget.ScrollView header=(android.widget.ScrollView)search.getParent().getParent().getParent();
+                        android.widget.ScrollView header=fontHeaderScroll(search);
                         assertTrue("Preview input must be visible",previewFrame.isShown());
                         android.graphics.Rect field=new android.graphics.Rect(),checkbox=new android.graphics.Rect(),tab=new android.graphics.Rect();
                         assertTrue(previewText.getGlobalVisibleRect(field));
