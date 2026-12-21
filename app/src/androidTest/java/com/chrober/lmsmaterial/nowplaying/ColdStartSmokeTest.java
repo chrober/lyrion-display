@@ -68,10 +68,16 @@ public final class ColdStartSmokeTest {
                 assertFalse("Keep the overlay hidden at rest", control.isShown());
                 press(activity, KeyEvent.KEYCODE_DPAD_UP);
                 assertTrue(control.isShown());
-                assertTrue("The gear retains initial D-pad focus",
-                        ((View) field(activity, "gearButton")).hasFocus());
+                View gear = (View) field(activity, "gearButton");
+                assertTrue("The gear retains initial D-pad focus", gear.hasFocus());
                 press(activity, KeyEvent.KEYCODE_DPAD_LEFT);
                 assertTrue("Left focuses the player switch", control.hasFocus());
+                assertEquals("Both controls have the same height",
+                    gear.getLayoutParams().height, control.getLayoutParams().height);
+                assertNull("The flat player control must not animate its depth", control.getStateListAnimator());
+                assertEquals("The player control must stay at the same depth as the gear",
+                    gear.getZ(), control.getZ(), 0f);
+                assertFalse("The custom focus outline must not be clipped", control.getClipToOutline());
                 press(activity, KeyEvent.KEYCODE_DPAD_CENTER);
             });
             await(scenario, ColdStartSmokeTest::pickerReady);

@@ -843,24 +843,22 @@ final class OnlineFontBrowser {
     private void chooseInitial(){
         if(busy||visible.isEmpty())return;
         List<String> letters=FontListNavigation.initials(visibleNames());
+        String[] choices=letters.toArray(new String[0]);
         int selected=list.getSelectedItemPosition();
         if(selected<0)selected=list.getFirstVisiblePosition();
         int checked=selected>=0&&selected<visible.size()
                 ?letters.indexOf(FontListNavigation.initial(visible.get(selected).name)):-1;
-        AlertDialog jump=new AlertDialog.Builder(activity).setCustomTitle(activity.settingsDialogTitle("Jump to","font-jump:title"))
-                .setSingleChoiceItems(activity.settingsChoiceAdapter(letters),checked,(d,which)->{
+        AlertDialog jump=new AlertDialog.Builder(activity).setTitle("Jump to")
+            .setSingleChoiceItems(choices,checked,(d,which)->{
                     d.dismiss();
-                    int target=FontListNavigation.firstForInitial(visibleNames(),letters.get(which));
+                int target=FontListNavigation.firstForInitial(visibleNames(),choices[which]);
                     if(target>=0){
                         returnFontId=null; // An explicit alphabet jump supersedes the saved row.
                         list.requestFocus();
                         moveTo(target);
                     }
-                }).setNegativeButton("Cancel",null).create();
-        activity.showSettingsDialog(jump);
-        android.view.Window window=jump.getWindow();
-        if(sideBySide&&letters.size()>3&&window!=null)
-            window.setLayout(window.getAttributes().width,android.view.ViewGroup.LayoutParams.MATCH_PARENT);
+                }).setNegativeButton("Cancel",null).show();
+            activity.styleSettingsDialogButton(jump.getButton(AlertDialog.BUTTON_NEGATIVE));
     }
 
     private void moveTo(int target){
