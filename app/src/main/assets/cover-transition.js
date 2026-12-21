@@ -310,6 +310,19 @@
         if(parts.progress)nodes.push(parts.progress);
         return nodes;
     }
+    function albumIdentity(track) {
+        var link=track.querySelector('obj.link-item[onclick^="showAlbum("]');
+        var album=link && /^showAlbum\(event,\s*([1-9]\d*)\s*,/.exec(link.getAttribute('onclick'));
+        if(album)return album[1];
+        for(var node=track;node && node.id!=='app';node=node.parentElement){
+            var vm=node.__vue__;
+            if(!vm || vm.$el!==node || !vm.$options || vm.$options.name!=='lms-now-playing')continue;
+            var current=vm.playerStatus && vm.playerStatus.current;
+            var id=current && current.album_id;
+            return (typeof id==='number' || typeof id==='string') && /^[1-9]\d*$/.test(id)?String(id):null;
+        }
+        return null;
+    }
     function trackIdentity(parts) {
         // Only stable track metadata participates in the identity. Neither
         // elapsed time, buffer/fill widths, rating nor technical-format
@@ -333,7 +346,7 @@
             var match=/(\d+)\s*\/\s*\d+\s*$/.exec(direct);
             if(match)position=match[1];
         }
-        return {metadata:JSON.stringify(metadata),position:position};
+        return {metadata:JSON.stringify(metadata),position:position,album:albumIdentity(parts.track)};
     }
     function changedTrack(a,b) {
         return a.metadata!==b.metadata ||
@@ -675,7 +688,7 @@
                 visualOverlay.effects.indexOf(img)>=0 && img.hasAttribute(EFFECT))) &&
             !img.parentNode.querySelector('.np-emblem, .np-skip');
     }
-    function snapshot(img, url) {
+    function snapshot(img, url, visual) {
         var g = geometry(img), css = getComputedStyle(img), c = document.createElement('canvas');
         if (!img.complete || !img.naturalWidth || !img.naturalHeight || !g.width || !g.height) return null;
         // Bound memory to two ~4 MiB RGBA surfaces even on a 4K display.
@@ -697,9 +710,9 @@
         c.style.width=g.width+'px'; c.style.height=g.height+'px';
         c.style.borderRadius=css.borderRadius; c.style.boxShadow=css.boxShadow;
         c.style.backgroundColor=css.backgroundColor;
-        var visual=captureVisual();
+        visual=visual||captureVisual();
         if (!visual) return null;
-        return {canvas:c,url:url,geometry:g,parent:img.parentNode,visual:visual};
+        return {canvas:c,url:url,album:visual.identity.album,geometry:g,parent:img.parentNode,visual:visual};
     }
     function showPrevious(img) {
         if (!previous || previous.parent !== img.parentNode ||
@@ -719,7 +732,8 @@
             if (getImage()!==img || img.getAttribute('src')!==url ||
                 requiredBackground(visualParts())!==sourceBackground) { sync(); return; }
             if (!normal(img)) { sync(); return; }
-            var next = snapshot(img,url);
+            var visual=visualOverlay && !visualOverlay.artworkHeld ? previous.visual : null;
+            var next = snapshot(img,url,visual);
             if (!next) { disable('snapshot-unavailable'); return; }
             cancelPending();
             previous=next;
@@ -841,11 +855,11 @@
         if(url)img.src=url;
         loaded();
     }
-    function awaitArtwork(img,url,bgUrl){
+    function awaitArtwork(img,url,bgUrl,sameAlbum){
         var token=serial;
-        var needsBackground=bgUrl && (!previous || previous.visual.bgUrl!==bgUrl);
+        var needsBackground=!sameAlbum && bgUrl && (!previous || previous.visual.bgUrl!==bgUrl);
         var remaining=needsBackground?2:1;
-        pending={token:token};
+        pending={token:token,sameAlbum:sameAlbum};
         function ready(){
             if(stopped || token!==serial)return;
             if(--remaining===0)finish(img,url,token);
@@ -894,8 +908,9 @@
                     }
                 }
             }
-            if (!force && next===image && url===source && (!pending || bgUrl===sourceBackground)) {
-                if(!pending)sourceBackground=bgUrl;
+            if (!force && next===image && url===source &&
+                (!pending || pending.sameAlbum || bgUrl===sourceBackground)) {
+                if(!pending || pending.sameAlbum)sourceBackground=bgUrl;
                 // A new track may reuse exactly the same cover URL.
                 // Keep the images native and fade only track information
                 // and progress. Ordinary time/buffer updates just refresh
@@ -927,9 +942,20 @@
             if (force || (previous && !sameGeometry(previous.geometry,geometry(next)))) previous=null;
             state.ready=false;
             image=next; parent=p; source=url; sourceBackground=bgUrl;
-            if (previous && previous.url!==url) showPrevious(next);
+            var sameAlbum=false;
+            if (previous && previous.url!==url) {
+                var previousIdentity=previous.visual.identity;
+                var identity=previous.album && trackIdentity(visualParts());
+                sameAlbum=!!identity && previous.album===identity.album;
+                if (!sameAlbum) showPrevious(next);
+                else if (animate && changedTrack(previousIdentity,identity)) {
+                    var incoming=captureVisual();
+                    if(!incoming){disable('unsupported-dom');return;}
+                    fadeSameArtwork(next,incoming);
+                }
+            }
             if(stopped)return;
-            awaitArtwork(next,url,bgUrl);
+            awaitArtwork(next,url,bgUrl,sameAlbum);
         } catch(e) { disable('render-fallback'); }
     }
     function onResize() { sync(true); }
