@@ -1175,15 +1175,16 @@ public final class CoverTransitionSmokeTest {
         }
     }
 
-    @Test public void startupFontTimeoutKeepsNativeTypographyEvenAfterLateLoad() throws Exception {
+    @Test public void startupFontTimeoutRevealsTextWithoutDiscardingTheChosenFont() throws Exception {
         try (Fixture fixture = new Fixture("6.5.1", true)) {
             startWithDelayedFont(fixture);
             fixture.await("window.startupFontRequested", "true");
             fixture.await(TRACK_VISIBILITY, "\"visible\"", 5000);
-            assertEquals("false", fixture.eval(CUSTOM_TRACK_FONT));
+            assertEquals("true", fixture.eval(CUSTOM_TRACK_FONT));
             fixture.eval("window.releaseStartupFont()");
             fixture.await("window.startupFontLoaded", "true");
-            assertEquals("false", fixture.eval(CUSTOM_TRACK_FONT));
+            assertEquals("true", fixture.eval(CUSTOM_TRACK_FONT));
+            assertEquals("\"visible\"", fixture.eval(TRACK_VISIBILITY));
         }
     }
 

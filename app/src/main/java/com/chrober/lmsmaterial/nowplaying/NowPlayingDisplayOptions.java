@@ -148,18 +148,19 @@ final class NowPlayingDisplayOptions {
 
     private static String startupFontScript(String fontCss) {
         return "(function(){" +
+                "style.textContent=style.textContent+'" + fontCss + "'" +
+                "+'html[data-lyrion-font-pending] #np-track-info{visibility:hidden!important;}';" +
                 "if(!document.fonts||typeof document.fonts.load!=='function'||typeof Promise!=='function')return;" +
-                "var base=style.textContent,root=document.documentElement;" +
+                "var root=document.documentElement;" +
                 "var pending='data-lyrion-font-pending';" +
-                "function finish(loaded){" +
+                "function finish(){" +
                 "if(style.__lyrionFontReady!==finish)return;" +
                 "style.__lyrionFontReady=null;clearTimeout(timeout);" +
-                "if(!loaded)style.textContent=base;root.removeAttribute(pending);" +
+                "root.removeAttribute(pending);" +
                 "}" +
                 "style.__lyrionFontReady=finish;" +
-                "var timeout=setTimeout(function(){finish(false);},2500);" +
-                "root.setAttribute(pending,'');style.textContent=base+'" + fontCss + "'" +
-                "+'html[data-lyrion-font-pending] #np-track-info{visibility:hidden!important;}';" +
+                "var timeout=setTimeout(finish,2500);" +
+                "root.setAttribute(pending,'');" +
                 "function loadTrackFont(){" +
                 "if(style.__lyrionFontReady!==finish)return;" +
                 "try{" +
@@ -176,8 +177,8 @@ final class NowPlayingDisplayOptions {
                 "var loads=Object.keys(texts).map(function(weight){" +
                 "return document.fonts.load(weight+' 16px '+family,texts[weight]);});" +
                 "if(!loads.length){requestAnimationFrame(loadTrackFont);return;}" +
-                "Promise.all(loads).then(function(){finish(true);},function(){finish(false);});" +
-                "}catch(e){finish(false);}" +
+                "Promise.all(loads).then(finish,finish);" +
+                "}catch(e){finish();}" +
                 "}loadTrackFont();})();";
     }
 
