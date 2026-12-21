@@ -884,6 +884,34 @@ public final class SettingsSmokeTest {
                         }
                         selectAll.performClick();
                         assertTrue(remove.isEnabled());
+                    });
+                    android.app.AlertDialog[] confirmation=new android.app.AlertDialog[1];
+                    scenario.onActivity(a->confirmation[0]=b.removeMarked());
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertNotNull(confirmation[0]);
+                        assertTrue(confirmation[0].isShowing());
+                        View decor=confirmation[0].getWindow().getDecorView();
+                        int uiMode=a.getResources().getConfiguration().uiMode;
+                        boolean television=(uiMode & android.content.res.Configuration.UI_MODE_TYPE_MASK)
+                                ==android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+                                ||a.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+                        Button cancel=television?confirmation[0].getButton(android.app.AlertDialog.BUTTON_NEGATIVE)
+                                :decor.findViewWithTag("font-remove:cancel");
+                        Button confirm=television?confirmation[0].getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+                                :decor.findViewWithTag("font-remove:confirm");
+                        assertNotNull(cancel);
+                        assertNotNull(confirm);
+                        android.graphics.Rect cancelRect=assertFullyVisibleRemovalButton(cancel);
+                        android.graphics.Rect confirmRect=assertFullyVisibleRemovalButton(confirm);
+                        assertFalse("Removal buttons must not overlap",android.graphics.Rect.intersects(cancelRect,confirmRect));
+                        assertTrue(cancel.performClick());
+                    });
+                    instrumentation.waitForIdleSync();
+                    scenario.onActivity(a->{
+                        assertFalse("Cancel must close the confirmation",confirmation[0].isShowing());
+                        assertTrue(dialog.isShowing());
+                        assertEquals("Cancel must keep every installed font",3,store.installed().size());
                         search.setText("Navigation Font 01");
                         assertEquals(1,list.getCount());
                         assertEquals("Remove selected (1)",remove.getText().toString());
@@ -1413,6 +1441,14 @@ public final class SettingsSmokeTest {
     private static OnlineFontBrowser.SessionOptions fontSession(java.lang.reflect.Field field,MainActivity activity){
         try{return (OnlineFontBrowser.SessionOptions)field.get(activity);}
         catch(IllegalAccessException e){throw new AssertionError(e);}
+    }
+
+    private static android.graphics.Rect assertFullyVisibleRemovalButton(Button control){
+        android.graphics.Rect bounds=new android.graphics.Rect();
+        assertTrue(control.getGlobalVisibleRect(bounds));
+        assertEquals("Removal action width must be fully visible",control.getWidth(),bounds.width());
+        assertEquals("Removal action height must be fully visible",control.getHeight(),bounds.height());
+        return bounds;
     }
 
     private static <T> T fontBrowserField(OnlineFontBrowser browser,String name,Class<T> type)

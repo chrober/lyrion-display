@@ -412,11 +412,7 @@ final class OnlineFontBrowser {
         if(closed||root.getWidth()<=0||root.getHeight()<=0||(search!=null&&search.hasFocus())||(previewText!=null&&previewText.hasFocus()))return;
         float density=activity.getResources().getDisplayMetrics().density;
         int widthDp=Math.round(root.getWidth()/density),heightDp=Math.round(root.getHeight()/density);
-        int uiMode=activity.getResources().getConfiguration().uiMode;
-        boolean television=(uiMode & android.content.res.Configuration.UI_MODE_TYPE_MASK)
-                ==android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
-                ||activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
-        boolean side=FontListNavigation.sideBySide(widthDp,heightDp,television);
+        boolean side=FontListNavigation.sideBySide(widthDp,heightDp,isTelevision());
         int width=Math.min(root.getWidth(),dp(side?1100:720));
         android.widget.FrameLayout.LayoutParams contentParams=(android.widget.FrameLayout.LayoutParams)content.getLayoutParams();
         if(contentParams.width!=width){contentParams.width=width;content.setLayoutParams(contentParams);}
@@ -817,13 +813,59 @@ final class OnlineFontBrowser {
         removeSelected.setText("Remove selected ("+marked.size()+")");
         removeSelected.setEnabled(!busy&&!marked.isEmpty());
     }
-    private void removeMarked() {
-        if(busy||marked.isEmpty())return;
+    private boolean isTelevision(){
+        int uiMode=activity.getResources().getConfiguration().uiMode;
+        return (uiMode & android.content.res.Configuration.UI_MODE_TYPE_MASK)
+                ==android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+                ||activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+    }
+
+    private AlertDialog showRemoveConfirmation(String title,String message,Runnable remove){
+        AlertDialog.Builder builder=new AlertDialog.Builder(activity)
+                .setCustomTitle(activity.settingsDialogTitle(title,"font-remove:title"));
+        if(isTelevision()){
+            AlertDialog confirm=builder.setMessage(message).setNegativeButton("Cancel",null)
+                    .setPositiveButton("Remove",(dialog,which)->remove.run()).create();
+            activity.showSettingsDialog(confirm);
+            return confirm;
+        }
+
+        LinearLayout content=new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPaddingRelative(dp(24),dp(8),dp(24),dp(16));
+        TextView warning=new TextView(activity);
+        warning.setText(message);
+        warning.setTextColor(activity.settingsTextColor());
+        warning.setTextSize(16);
+        content.addView(warning,new LinearLayout.LayoutParams(-1,-2));
+
+        LinearLayout actions=new LinearLayout(activity);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setBaselineAligned(false);
+        LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
+        rowParams.topMargin=dp(16);
+        content.addView(actions,rowParams);
+        android.widget.Button cancel=activity.button("Cancel");
+        cancel.setTag("font-remove:cancel");
+        LinearLayout.LayoutParams cancelParams=new LinearLayout.LayoutParams(0,-2,1);
+        cancelParams.setMarginEnd(dp(8));
+        actions.addView(cancel,cancelParams);
+        android.widget.Button accept=activity.button("Remove");
+        accept.setTag("font-remove:confirm");
+        actions.addView(accept,new LinearLayout.LayoutParams(0,-2,1));
+
+        AlertDialog confirm=builder.setView(content).create();
+        cancel.setOnClickListener(view->confirm.dismiss());
+        accept.setOnClickListener(view->{remove.run();confirm.dismiss();});
+        activity.showSettingsDialog(confirm);
+        return confirm;
+    }
+
+    AlertDialog removeMarked() {
+        if(busy||marked.isEmpty())return null;
         List<String> ids=new ArrayList<>(marked);
-        AlertDialog confirm=new AlertDialog.Builder(activity)
-                .setCustomTitle(activity.settingsDialogTitle("Remove "+ids.size()+" downloaded fonts?","font-remove:title"))
-                .setMessage("If the active font is removed, Material Skin's default font will be used.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{
+        return showRemoveConfirmation("Remove "+ids.size()+" downloaded fonts?",
+                "If the active font is removed, Material Skin's default font will be used.",()->{
                     localBusy=true;setBusy(true);dialog.setCancelable(false);
                     closeButton.setEnabled(false);
                     WORKER.execute(() -> {
@@ -841,8 +883,7 @@ final class OnlineFontBrowser {
                             filter();if(removed.size()!=ids.size())setNotice("Some fonts could not be removed");
                         });
                     });
-                }).create();
-            activity.showSettingsDialog(confirm);
+                });
     }
 
     private List<String> visibleNames(){
@@ -1065,10 +1106,8 @@ final class OnlineFontBrowser {
         });
     }
     private void manage(Entry entry) {
-        AlertDialog confirm=new AlertDialog.Builder(activity)
-                .setCustomTitle(activity.settingsDialogTitle("Remove "+entry.name+"?","font-remove:title"))
-                .setMessage("Remove this downloaded font? If it is the active font, Material Skin's default will be used.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{
+        showRemoveConfirmation("Remove "+entry.name+"?",
+            "Remove this downloaded font? If it is the active font, Material Skin's default will be used.",()->{
                     localBusy=true;setBusy(true);
                     dialog.setCancelable(false);
                     closeButton.setEnabled(false);
@@ -1087,7 +1126,6 @@ final class OnlineFontBrowser {
                             setNotice(removed?"Font removed":"Could not remove font");
                         });
                     });
-                }).create();
-            activity.showSettingsDialog(confirm);
+                });
     }
 }
