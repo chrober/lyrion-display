@@ -1,3 +1,6 @@
+import base64
+import re
+
 from playwright.sync_api import sync_playwright
 from pathlib import Path
 html='''<html><head><style>.np-image-landscape{position:relative;width:120px;height:120px}.np-cover{width:120px;height:120px;object-fit:contain;opacity:1}.np-bgnd,.np-bgnd>div{position:fixed;top:0;left:300px;width:180px;height:180px}.np-bgnd-cover{background-size:cover}.np-landscape-track-info{display:flex;width:180px;height:220px}.np-landscape-track-info div{margin:auto;width:100%;max-height:100%;overflow:auto}.np-landscape-track-info p{margin:8px 4px;line-height:20px}.pbar{width:120px;height:5px}.pbar>div{height:5px}</style></head><body><div id="app"><div class="np-bgnd"><div class="np-bgnd-cover"></div></div><div id="np-page"><div class="np-image-landscape"><img class="np-cover" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGO8w0AaYCJR/aiGUQ1DSAMA1RIA/DQleeMAAAAASUVORK5CYII="></div><div class="np-landscape-track-info"><div id="np-track-info"><p class="np-title">Old track</p><p class="np-text-landscape">Old artist</p><p class="np-text-landscape">Old album</p></div></div><div class="np-controls"><div class="np-tech"><obj>FLAC</obj> 1 / 8</div><div><p class="np-pos">3:42</p><div id="pos-slider" class="pbar np-slider"><div class="value"></div><div class="buffer"></div></div><p class="np-duration">4:12</p></div></div></div></div></body></html>'''
@@ -13,8 +16,106 @@ def rows(page):
     }))""")
 
 
+def check_artwork_identity(browser, delivery):
+    png = base64.b64decode(re.search(r'data:image/png;base64,([^"]+)', html)[1])
+    page = browser.new_page()
+    page.route("**/music/**", lambda route: route.fulfill(content_type="image/png", body=png))
+    page.route("**/?css=*", lambda route: route.fulfill(content_type="text/html", body=html))
+    page.goto("http://test.local/?css=msk--np-only&js=msk--np-only")
+    page.evaluate("""() => {
+        const listeners = new Set();
+        window.bus = {
+            $on(event, callback) { if (event === 'playerStatus') listeners.add(callback); },
+            $off(event, callback) { listeners.delete(callback); }
+        };
+        window.publishStatus = (coverid, album_id) => {
+            for (const listener of listeners) listener({current: {coverid, album_id}});
+        };
+        window.art = coverid => {
+            const old = document.querySelector('.np-cover'), next = old.cloneNode(false);
+            next.src = '/music/' + coverid + '/cover_1024x1024_f';
+            old.replaceWith(next);
+            document.querySelector('.np-bgnd-cover').style.backgroundImage = 'url(' + next.getAttribute('src') + ')';
+        };
+        window.track = title => { document.querySelector('.np-title').textContent = title; };
+        window.art('00be435b');
+        const cover = '[data-lyrion-cover-overlay],[data-lyrion-cover-wait]';
+        const background = '[data-lyrion-visual-overlay=background],[data-lyrion-bg-hold]';
+        window.artworkTouched = {cover: false, background: false};
+        new MutationObserver(() => {
+            if (document.querySelector(cover)) window.artworkTouched.cover = true;
+            if (document.querySelector(background)) window.artworkTouched.background = true;
+        }).observe(document.getElementById('app'), {subtree: true, childList: true, attributes: true});
+        window.listenerCount = () => listeners.size;
+    }""")
+    script = SCRIPT.replace("/*__BACKGROUND_MODE__*/'sync'", "'crossfade'")
+    page.add_script_tag(content=script.replace("/*__TRACK_TEXT_MODE__*/'crossfade'", "'sequential'"))
+    page.wait_for_function("window.__lyrionCoverTransition.ready")
+    page.evaluate("window.publishStatus('00be435b', 209785)")
+    progress = "#pos-slider[data-lyrion-text-fade=crossfade]"
+    if delivery == "same album, artwork first":
+        page.evaluate("window.publishStatus('98de6215', 209785); window.art('98de6215')")
+        page.wait_for_function("window.__lyrionCoverTransition.ready")
+        page.evaluate("window.track('Fire')")
+    elif delivery == "same album, metadata first":
+        page.evaluate("window.publishStatus('98de6215', 209785); window.track('Fire')")
+        page.wait_for_selector(progress, state="attached")
+        page.evaluate("window.art('98de6215')")
+    elif delivery == "same album, rapid skip":
+        page.evaluate("window.publishStatus('98de6215', 209785); window.art('98de6215'); window.track('Fire')")
+        page.wait_for_selector(progress, state="attached")
+        page.evaluate("window.publishStatus('33dd9bcc', 209785); window.art('33dd9bcc'); window.track('Working Class Hero')")
+    elif delivery == "same album, background during decode":
+        page.evaluate("""() => {
+            HTMLImageElement.prototype.decode = () => new Promise(resolve => { window.finishDecode = resolve; });
+            window.publishStatus('98de6215', 209785); window.art('98de6215'); window.track('Fire');
+        }""")
+        page.wait_for_function("typeof window.finishDecode === 'function'", timeout=4000)
+        page.evaluate("""() => {
+            window.finishDecode();
+            document.querySelector('.np-bgnd-cover').style.backgroundImage = 'url(/music/511fa6bf/cover_1024x1024_f)';
+        }""")
+    elif delivery == "unchanged URL, new album":
+        page.evaluate("window.publishStatus('00be435b', 876); window.track('Another track')")
+        page.wait_for_selector(progress, state="attached")
+    elif delivery == "new album, artwork first":
+        page.evaluate("window.publishStatus('98de6215', 876); window.art('98de6215')")
+        page.wait_for_selector("[data-lyrion-cover-overlay]", state="attached")
+        page.evaluate("window.track('Another track')")
+    elif delivery == "new album, unmatched status":
+        page.evaluate("window.art('98de6215')")
+        page.wait_for_selector("[data-lyrion-cover-overlay]", state="attached")
+        page.evaluate("window.publishStatus('98de6215', 876); window.track('Another track')")
+    else:
+        page.evaluate("window.publishStatus('98de6215', 876); window.track('Another track')")
+        page.wait_for_selector(progress, state="attached")
+        page.evaluate("window.art('98de6215')")
+        page.wait_for_selector("[data-lyrion-cover-overlay]", state="attached")
+    expect_artwork = delivery.startswith("new album")
+    if not expect_artwork:
+        page.wait_for_function("window.__lyrionCoverTransition.ready", timeout=4000)
+        page.wait_for_selector(progress, state="attached", timeout=4000)
+        assert page.locator(progress).count() == 1, (delivery, "progress fade must not be interrupted")
+        assert page.locator("[data-lyrion-visual-overlay=progress]").evaluate(
+            "node => getComputedStyle(node).transitionDuration"
+        ) == "1.5s"
+    page.wait_for_function(f"!document.querySelector('{MARKERS}')")
+    assert page.evaluate("window.artworkTouched") == dict(cover=expect_artwork, background=expect_artwork), delivery
+    if delivery == "same album, rapid skip":
+        assert page.locator("#np-track-info .np-title").text_content() == "Working Class Hero"
+    page.evaluate("window.__lyrionCoverTransition.stop()")
+    assert page.evaluate("window.listenerCount()") == 0, delivery
+    page.close()
+    print(delivery, "OK")
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(args=["--no-sandbox"])
+    for delivery in ("same album, artwork first", "same album, metadata first", "same album, rapid skip",
+                     "same album, background during decode",
+                     "unchanged URL, new album", "new album, artwork first", "new album, metadata first",
+                     "new album, unmatched status"):
+        check_artwork_identity(browser, delivery)
     for mode in MODES:
         page = browser.new_page()
         page.route("**/*", lambda route: route.fulfill(status=200, content_type="text/html", body=html))

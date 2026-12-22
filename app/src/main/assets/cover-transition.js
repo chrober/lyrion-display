@@ -48,6 +48,7 @@
     var observer, retryTimer, loadTimer, fadeTimer, frame, style, waitingImage;
     var pending=null, readinessCleanups=[], backgroundProbe=null;
     var app, parent, image, source, sourceBackground, previous, overlay, visualOverlay;
+    var statusBus, reportedArtwork, sourceAlbum;
     var serial = 0, stopped = false;
     var WAIT = 'data-lyrion-cover-wait', OVERLAY = 'data-lyrion-cover-overlay';
     var VISUAL_WAIT = 'data-lyrion-visual-wait', VISUAL_OVERLAY = 'data-lyrion-visual-overlay';
@@ -89,6 +90,7 @@
         stopped = true;
         clearTimeout(retryTimer);
         if (observer) observer.disconnect();
+        if (statusBus) statusBus.$off('playerStatus', onPlayerStatus);
         window.removeEventListener('resize', onResize);
         window.removeEventListener('pagehide', onPageHide);
         cancelPending();
@@ -339,6 +341,39 @@
         return a.metadata!==b.metadata ||
             (a.position!==null && b.position!==null && a.position!==b.position);
     }
+    function coverId(url) {
+        var cover=/^\/music\/([\da-f]+)\/cover_\d+x\d+_f$/i.exec(url);
+        return cover ? cover[1] : null;
+    }
+    function coverAlbum(url) {
+        return reportedArtwork && coverId(url)===reportedArtwork.cover ? reportedArtwork.album : null;
+    }
+    function onPlayerStatus(status) {
+        var current=status && status.current;
+        reportedArtwork=null;
+        if(!current)return;
+        var cover=String(current.coverid), album=String(current.album_id);
+        if(!current.artwork_url && /^[\da-f]+$/i.test(cover) && /^[1-9]\d*$/.test(album))
+            reportedArtwork={cover:cover,album:album};
+        if(coverId(source)===cover)sourceAlbum=coverAlbum(source);
+    }
+    function captureBackground(parts) {
+        var bg=null, bcss=getComputedStyle(parts.bg);
+        if (pairedBackground() && parts.bg.classList.contains('np-bgnd-cover') &&
+            bcss.backgroundImage!=='none' && getComputedStyle(parts.bgParent).display!=='none') {
+            bg=markClone(parts.bg.cloneNode(false),'background');
+            stripIds(bg);
+            // Copy the already-used CSS URL and actual computed layout/filter
+            // because Material's geometry rules target only its first child.
+            // No explicit preload request; browser cache policy still applies.
+            copyComputed(bg,bcss,['position','top','left','right','bottom','width','height',
+                'box-sizing','margin-top','margin-left','margin-right','margin-bottom',
+                'background-image','background-color','background-size','background-repeat',
+                'background-position','filter','-webkit-filter','transform','transform-origin',
+                'box-shadow','overflow','backdrop-filter','-webkit-backdrop-filter']);
+        }
+        return bg;
+    }
     function captureVisual() {
         var parts=visualParts();
         if (!parts) return null;
@@ -365,20 +400,6 @@
             rows.push({tag:child.tagName,classes:child.className,
                 text:child.textContent, left:rect.left,top:rect.top});
         }
-        var bg=null, bcss=getComputedStyle(parts.bg);
-        if (pairedBackground() && parts.bg.classList.contains('np-bgnd-cover') &&
-            bcss.backgroundImage!=='none' && getComputedStyle(parts.bgParent).display!=='none') {
-            bg=markClone(parts.bg.cloneNode(false),'background');
-            stripIds(bg);
-            // Copy the already-used CSS URL and actual computed layout/filter
-            // because Material's geometry rules target only its first child.
-            // No explicit preload request; browser cache policy still applies.
-            copyComputed(bg,bcss,['position','top','left','right','bottom','width','height',
-                'box-sizing','margin-top','margin-left','margin-right','margin-bottom',
-                'background-image','background-color','background-size','background-repeat',
-                'background-position','filter','-webkit-filter','transform','transform-origin',
-                'box-shadow','overflow','backdrop-filter','-webkit-backdrop-filter']);
-        }
         var extras=[];
         for(var i=0;i<parts.extra.length;i++){
             var extra=captureExtra(parts.extra[i]);
@@ -386,7 +407,7 @@
         }
         var progress=captureProgress(parts.progress);
         if(progress)extras.push(progress);
-        return {parts:parts,text:text,bg:bg,bgImage:parts.bg.style.backgroundImage,bgUrl:requiredBackground(parts),extras:extras,masked:[],fading:[],
+        return {parts:parts,text:text,bg:captureBackground(parts),bgImage:parts.bg.style.backgroundImage,bgUrl:requiredBackground(parts),extras:extras,masked:[],fading:[],
             identity:trackIdentity(parts),rows:rows,artworkHeld:false,effects:[],effectCss:'',effectStyle:null,
             scrollTop:t.scrollTop,scrollLeft:t.scrollLeft};
     }
@@ -675,7 +696,7 @@
                 visualOverlay.effects.indexOf(img)>=0 && img.hasAttribute(EFFECT))) &&
             !img.parentNode.querySelector('.np-emblem, .np-skip');
     }
-    function snapshot(img, url) {
+    function snapshot(img, url, visual) {
         var g = geometry(img), css = getComputedStyle(img), c = document.createElement('canvas');
         if (!img.complete || !img.naturalWidth || !img.naturalHeight || !g.width || !g.height) return null;
         // Bound memory to two ~4 MiB RGBA surfaces even on a 4K display.
@@ -697,7 +718,11 @@
         c.style.width=g.width+'px'; c.style.height=g.height+'px';
         c.style.borderRadius=css.borderRadius; c.style.boxShadow=css.boxShadow;
         c.style.backgroundColor=css.backgroundColor;
-        var visual=captureVisual();
+        if(visual) {
+            visual.bg=captureBackground(visual.parts);
+            visual.bgImage=visual.parts.bg.style.backgroundImage;
+            visual.bgUrl=requiredBackground(visual.parts);
+        }else visual=captureVisual();
         if (!visual) return null;
         return {canvas:c,url:url,geometry:g,parent:img.parentNode,visual:visual};
     }
@@ -716,10 +741,12 @@
     function finish(img,url,token) {
         if (stopped || token!==serial) return;
         try {
+            var bgUrl=requiredBackground(visualParts());
             if (getImage()!==img || img.getAttribute('src')!==url ||
-                requiredBackground(visualParts())!==sourceBackground) { sync(); return; }
+                (!pending.metadataOnly && bgUrl!==sourceBackground)) { sync(); return; }
             if (!normal(img)) { sync(); return; }
-            var next = snapshot(img,url);
+            sourceBackground=bgUrl;
+            var next = snapshot(img,url,!overlay && visualOverlay ? previous.visual : null);
             if (!next) { disable('snapshot-unavailable'); return; }
             cancelPending();
             previous=next;
@@ -792,6 +819,18 @@
         previous.visual=visual;
         beginVisualFade(visualOverlay,null);
     }
+    function syncTrackText(img) {
+        if(visualOverlay) {
+            var parts=visualParts();
+            if(!parts){disable('unsupported-dom');return;}
+            if(!changedTrack(previous.visual.identity,trackIdentity(parts)))return;
+            removeOverlay();
+        }
+        var visual=captureVisual();
+        if(!visual){disable('unsupported-dom');return;}
+        if(animate && changedTrack(previous.visual.identity,visual.identity))fadeSameArtwork(img,visual);
+        else previous.visual=visual;
+    }
     // A single load/decode contract for the live foreground and any
     // CSS background resource. A detached Image has no DOM/GPU layer.
     // Even when the URL equals the cover, explicitly decode the CSS
@@ -841,11 +880,11 @@
         if(url)img.src=url;
         loaded();
     }
-    function awaitArtwork(img,url,bgUrl){
+    function awaitArtwork(img,url,bgUrl,metadataOnly){
         var token=serial;
-        var needsBackground=bgUrl && (!previous || previous.visual.bgUrl!==bgUrl);
+        var needsBackground=!metadataOnly && bgUrl && (!previous || previous.visual.bgUrl!==bgUrl);
         var remaining=needsBackground?2:1;
-        pending={token:token};
+        pending={token:token,metadataOnly:metadataOnly};
         function ready(){
             if(stopped || token!==serial)return;
             if(--remaining===0)finish(img,url,token);
@@ -869,7 +908,7 @@
             if (parent && p!==parent && !force) { disable('changed-layout'); return; }
             if (!normal(next)) {
                 cancelPending(); removeOverlay(); previous=null;
-                image=null; parent=p; source=null; sourceBackground=null; state.ready=false;
+                image=null; parent=p; source=null; sourceBackground=null; sourceAlbum=null; state.ready=false;
                 return;
             }
             if(visualOverlay) {
@@ -894,42 +933,36 @@
                     }
                 }
             }
-            if (!force && next===image && url===source && (!pending || bgUrl===sourceBackground)) {
-                if(!pending)sourceBackground=bgUrl;
-                // A new track may reuse exactly the same cover URL.
-                // Keep the images native and fade only track information
-                // and progress. Ordinary time/buffer updates just refresh
-                // the detached snapshot, including during a live fade.
-                if (previous && previous.url===url && !waitingImage) {
-                    // Do not freeze an animated transform/clip as the next
-                    // native snapshot. On a rapid skip, restore layout first.
-                    if(visualOverlay && visualOverlay.fading.length){
-                        var currentParts=visualParts();
-                        if(!currentParts){disable('unsupported-dom');return;}
-                        if(!changedTrack(previous.visual.identity,trackIdentity(currentParts)))return;
-                        removeOverlay();
-                    }
-                    var visual=captureVisual();
-                    if(!visual){disable('unsupported-dom');return;}
-                    if(animate && changedTrack(previous.visual.identity,visual.identity))
-                        fadeSameArtwork(next,visual);
-                    else previous.visual=visual;
-                }
+            if (!force && next===image && url===source &&
+                (!pending || pending.metadataOnly || bgUrl===sourceBackground)) {
+                if(!pending || pending.metadataOnly)sourceBackground=bgUrl;
+                if(previous && !waitingImage && (previous.url===url || (pending && pending.metadataOnly)))
+                    syncTrackText(next);
                 return;
             }
-            cancelPending(); removeOverlay();
+            var incomingAlbum=coverAlbum(url);
+            var metadataOnly=!force && !!previous && (previous.url===url ||
+                (!!incomingAlbum && incomingAlbum===sourceAlbum));
+            cancelPending();
+            if(!metadataOnly || overlay)removeOverlay();
             // The live cover may have been scaled/faded by our own effect;
             // validate its native geometry and opacity only after cleanup.
             if(!normal(next)){
-                previous=null;image=null;parent=p;source=null;sourceBackground=null;state.ready=false;
+                previous=null;image=null;parent=p;source=null;sourceBackground=null;sourceAlbum=null;state.ready=false;
                 return;
             }
-            if (force || (previous && !sameGeometry(previous.geometry,geometry(next)))) previous=null;
+            if (force || (previous && !sameGeometry(previous.geometry,geometry(next)))) {
+                removeOverlay();
+                previous=null;
+                metadataOnly=false;
+            }
             state.ready=false;
+            sourceAlbum=incomingAlbum || (url===source ? sourceAlbum : null);
             image=next; parent=p; source=url; sourceBackground=bgUrl;
-            if (previous && previous.url!==url) showPrevious(next);
+            if(previous && metadataOnly)syncTrackText(next);
+            else if(previous && previous.url!==url)showPrevious(next);
             if(stopped)return;
-            awaitArtwork(next,url,bgUrl);
+            awaitArtwork(next,url,bgUrl,metadataOnly);
         } catch(e) { disable('render-fallback'); }
     }
     function onResize() { sync(true); }
@@ -992,6 +1025,10 @@
             try{bgRule=style.sheet.cssRules[0].style;}catch(e){bgRule=null;}
             observer=new MutationObserver(function(records){if(relevant(records))sync(false);});
             observer.observe(app,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','class','id','srcset','style']});
+            if(typeof bus==='object' && bus && typeof bus.$on==='function' && typeof bus.$off==='function') {
+                statusBus=bus;
+                statusBus.$on('playerStatus',onPlayerStatus);
+            }
             window.addEventListener('resize',onResize);
             window.addEventListener('pagehide',onPageHide);
             report('active');
