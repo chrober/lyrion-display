@@ -47,7 +47,7 @@
     };
     var observer, retryTimer, loadTimer, fadeTimer, frame, style, waitingImage;
     var pending=null, readinessCleanups=[], backgroundProbe=null;
-    var app, parent, image, source, sourceBackground, previous, overlay, visualOverlay;
+    var app, parent, image, source, sourceBackground, previous, overlay, visualOverlay, stillCover;
     var statusBus, reportedArtwork, sourceAlbum;
     var serial = 0, stopped = false;
     var WAIT = 'data-lyrion-cover-wait', OVERLAY = 'data-lyrion-cover-overlay';
@@ -55,6 +55,7 @@
     var TEXT_FADE = 'data-lyrion-text-fade', EFFECT='data-lyrion-effect';
     var loadLimit = 8000;
     var BG_HOLD='data-lyrion-bg-hold', bgRule, bgTimer, bgHold=null;
+    var BG_STILL='data-lyrion-bg-still', stillBgRule, stillBackground;
 
     function report(status) {
         state.status = status;
@@ -85,6 +86,18 @@
         clearBackgroundHold();
         clearVisualOverlay();
     }
+    function releaseStillArtwork() {
+        if(stillCover){
+            stillCover.image.removeAttribute(WAIT);
+            if(stillCover.canvas.parentNode)stillCover.canvas.parentNode.removeChild(stillCover.canvas);
+            stillCover=null;
+        }
+        if(stillBackground){
+            stillBackground.removeAttribute(BG_STILL);
+            stillBgRule.removeProperty('background-image');
+            stillBackground=null;
+        }
+    }
     function disable(reason) {
         if (stopped) return;
         stopped = true;
@@ -94,6 +107,7 @@
         window.removeEventListener('resize', onResize);
         window.removeEventListener('pagehide', onPageHide);
         cancelPending();
+        releaseStillArtwork();
         removeOverlay();
         if (style && style.parentNode) style.parentNode.removeChild(style);
         previous = null;
@@ -437,19 +451,23 @@
         clearTimeout(bgTimer);
         releaseBackgroundUrl();
     }
-    function holdBackground(v,parts) {
+    function holdBackgroundUrl(v,parts,rule,marker) {
         // Hold the actual previous CSS resource, including a distinct
         // backdrop URL. Never modify Vue's own style or native filters.
         var node=parts.bg, css=getComputedStyle(node);
-        if(!bgRule || !node.classList.contains('np-bgnd-cover') ||
+        if(!rule || !node.classList.contains('np-bgnd-cover') ||
             getComputedStyle(parts.bgParent).display==='none' ||
             css.visibility!=='visible' || css.opacity!=='1' ||
             !v.bgUrl || !requiredBackground(parts) ||
             v.bgUrl===requiredBackground(parts))return;
-        bgRule.setProperty('background-image',v.bgImage,'important');
-        if(!bgRule.getPropertyValue('background-image'))return;
-        bgHold={node:node,target:node.style.backgroundImage};
-        node.setAttribute(BG_HOLD,'');
+        rule.setProperty('background-image',v.bgImage,'important');
+        if(!rule.getPropertyValue('background-image'))return;
+        node.setAttribute(marker,'');
+        return node;
+    }
+    function holdBackground(v,parts) {
+        var node=holdBackgroundUrl(v,parts,bgRule,BG_HOLD);
+        if(node)bgHold={node:node,target:node.style.backgroundImage};
     }
     function beginBackgroundSwitch(parts) {
         if(!bgHold)return;
@@ -724,28 +742,33 @@
             visual.bgUrl=requiredBackground(visual.parts);
         }else visual=captureVisual();
         if (!visual) return null;
-        return {canvas:c,url:url,geometry:g,parent:img.parentNode,visual:visual};
+        return {canvas:c,url:url,geometry:g,parent:img.parentNode,visual:visual,
+            bgUrl:visual.bgUrl,bgImage:visual.bgImage};
+    }
+    function attachPreviousCover(img,kind) {
+        var canvas=previous.canvas;
+        canvas.setAttribute(OVERLAY,kind);
+        canvas.style.transition='none'; canvas.style.opacity='1';
+        img.parentNode.appendChild(canvas);
+        img.setAttribute(WAIT,'');
+        return canvas;
     }
     function showPrevious(img) {
         if (!previous || previous.parent !== img.parentNode ||
             !sameGeometry(previous.geometry,geometry(img))) return;
         if (!holdVisual(img,true)) { disable('changed-layout'); return; }
-        overlay = previous.canvas;
-        overlay.style.transition='none'; overlay.style.opacity='1';
-        // Attach before masking the native replacement. MutationObserver runs
-        // after Vue's DOM patch and before the browser's next normal paint.
-        parent.appendChild(overlay);
+        overlay=attachPreviousCover(img,'');
         waitingImage=img;
-        img.setAttribute(WAIT,'');
     }
     function finish(img,url,token) {
         if (stopped || token!==serial) return;
         try {
             var bgUrl=requiredBackground(visualParts());
             if (getImage()!==img || img.getAttribute('src')!==url ||
-                (!pending.metadataOnly && bgUrl!==sourceBackground)) { sync(); return; }
+                bgUrl!==sourceBackground) { sync(); return; }
             if (!normal(img)) { sync(); return; }
             sourceBackground=bgUrl;
+            releaseStillArtwork();
             var next = snapshot(img,url,!overlay && visualOverlay ? previous.visual : null);
             if (!next) { disable('snapshot-unavailable'); return; }
             cancelPending();
@@ -758,8 +781,7 @@
     }
     function beginVisualFade(v,old) {
         // Shared timeline for full artwork transitions and metadata-only
-        // transitions. No canvas is attached and no background attribute,
-        // URL or opacity is changed when the cover stays the same.
+        // transitions. Stationary artwork holds are independent of this timeline.
         var bg=v.artworkHeld?v.bg:null;
         var transition='opacity '+duration+'ms ease-in-out';
         if(old)old.style.transition=coverEffect==='crossfade'?transition:'none';
@@ -882,7 +904,7 @@
     }
     function awaitArtwork(img,url,bgUrl,metadataOnly){
         var token=serial;
-        var needsBackground=!metadataOnly && bgUrl && (!previous || previous.visual.bgUrl!==bgUrl);
+        var needsBackground=bgUrl && (!previous || previous.bgUrl!==bgUrl);
         var remaining=needsBackground?2:1;
         pending={token:token,metadataOnly:metadataOnly};
         function ready(){
@@ -904,15 +926,15 @@
             var next=getImage();
             if (!next) { disable('unsupported-dom'); return; }
             var url=next.getAttribute('src'), p=next.parentNode;
-            var bgUrl=requiredBackground(visualParts());
+            var parts=visualParts(), bgUrl=requiredBackground(parts);
             if (parent && p!==parent && !force) { disable('changed-layout'); return; }
             if (!normal(next)) {
-                cancelPending(); removeOverlay(); previous=null;
+                cancelPending(); releaseStillArtwork(); removeOverlay(); previous=null;
                 image=null; parent=p; source=null; sourceBackground=null; sourceAlbum=null; state.ready=false;
                 return;
             }
             if(visualOverlay) {
-                var parts=visualParts(), held=visualOverlay.parts;
+                var held=visualOverlay.parts;
                 if(!parts || parts.track!==held.track || parts.wrapper!==held.wrapper ||
                     parts.bg!==held.bg || parts.bgParent!==held.bgParent ||
                     parts.controls!==held.controls) {
@@ -933,9 +955,7 @@
                     }
                 }
             }
-            if (!force && next===image && url===source &&
-                (!pending || pending.metadataOnly || bgUrl===sourceBackground)) {
-                if(!pending || pending.metadataOnly)sourceBackground=bgUrl;
+            if (!force && next===image && url===source && bgUrl===sourceBackground) {
                 if(previous && !waitingImage && (previous.url===url || (pending && pending.metadataOnly)))
                     syncTrackText(next);
                 return;
@@ -944,6 +964,7 @@
             var metadataOnly=!force && !!previous && (previous.url===url ||
                 (!!incomingAlbum && incomingAlbum===sourceAlbum));
             cancelPending();
+            releaseStillArtwork();
             if(!metadataOnly || overlay)removeOverlay();
             // The live cover may have been scaled/faded by our own effect;
             // validate its native geometry and opacity only after cleanup.
@@ -959,7 +980,14 @@
             state.ready=false;
             sourceAlbum=incomingAlbum || (url===source ? sourceAlbum : null);
             image=next; parent=p; source=url; sourceBackground=bgUrl;
-            if(previous && metadataOnly)syncTrackText(next);
+            if(previous && metadataOnly){
+                syncTrackText(next);
+                if(!stopped){
+                    if(previous.url!==url && previous.parent===p)
+                        stillCover={image:next,canvas:attachPreviousCover(next,'hold')};
+                    stillBackground=holdBackgroundUrl(previous,parts,stillBgRule,BG_STILL);
+                }
+            }
             else if(previous && previous.url!==url)showPrevious(next);
             if(stopped)return;
             awaitArtwork(next,url,bgUrl,metadataOnly);
@@ -1010,6 +1038,7 @@
             parent=first.parentNode;
             style=document.createElement('style');
             style.textContent='.np-bgnd .np-bgnd-cover['+BG_HOLD+']{}'+
+                '.np-bgnd .np-bgnd-cover['+BG_STILL+']{}'+
                 'img['+WAIT+'],['+VISUAL_WAIT+']{visibility:hidden!important;}'+
                 // Chromium 39 (Android 5.1 WebView) requires prefixed keyframes
                 // and animation; keep the standard form for newer engines.
@@ -1022,7 +1051,7 @@
                 '['+TEXT_FADE+'="sequential"]{-webkit-animation:lyrionIncomingSequentialText '+duration+'ms ease-in-out both!important;'+
                 'animation:lyrionIncomingSequentialText '+duration+'ms ease-in-out both!important;}';
             document.head.appendChild(style);
-            try{bgRule=style.sheet.cssRules[0].style;}catch(e){bgRule=null;}
+            try{bgRule=style.sheet.cssRules[0].style;stillBgRule=style.sheet.cssRules[1].style;}catch(e){bgRule=null;stillBgRule=null;}
             observer=new MutationObserver(function(records){if(relevant(records))sync(false);});
             observer.observe(app,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','class','id','srcset','style']});
             if(typeof bus==='object' && bus && typeof bus.$on==='function' && typeof bus.$off==='function') {
@@ -1033,6 +1062,10 @@
             window.addEventListener('pagehide',onPageHide);
             report('active');
             sync(false);
+            if(!stopped && animate && !sourceAlbum && coverId(source) &&
+                statusBus && typeof statusBus.$emit==='function') {
+                try { statusBus.$emit('refreshStatus'); } catch(e) {}
+            }
         } catch(e) { disable('unsupported-dom'); }
     }
     if (!npOnly()) { report('unsupported-mode'); return state.status; }

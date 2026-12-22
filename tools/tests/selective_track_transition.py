@@ -39,7 +39,7 @@ def check_artwork_identity(browser, delivery):
         };
         window.track = title => { document.querySelector('.np-title').textContent = title; };
         window.art('00be435b');
-        const cover = '[data-lyrion-cover-overlay],[data-lyrion-cover-wait]';
+        const cover = '[data-lyrion-cover-overlay]:not([data-lyrion-cover-overlay=hold])';
         const background = '[data-lyrion-visual-overlay=background],[data-lyrion-bg-hold]';
         window.artworkTouched = {cover: false, background: false};
         new MutationObserver(() => {
@@ -48,15 +48,63 @@ def check_artwork_identity(browser, delivery):
         }).observe(document.getElementById('app'), {subtree: true, childList: true, attributes: true});
         window.listenerCount = () => listeners.size;
     }""")
+    startup_cover = {
+        "same album, late subscription": "00be435b",
+        "new album, startup status for another cover": "ae88bcdc",
+    }.get(delivery)
+    if startup_cover:
+        page.evaluate("""coverid => {
+            window.bus.$emit = event => {
+                if (event === 'refreshStatus') Promise.resolve().then(() => window.publishStatus(coverid, 209785));
+            };
+        }""", startup_cover)
     script = SCRIPT.replace("/*__BACKGROUND_MODE__*/'sync'", "'crossfade'")
     page.add_script_tag(content=script.replace("/*__TRACK_TEXT_MODE__*/'crossfade'", "'sequential'"))
     page.wait_for_function("window.__lyrionCoverTransition.ready")
-    page.evaluate("window.publishStatus('00be435b', 209785)")
+    if not startup_cover:
+        page.evaluate("window.publishStatus('00be435b', 209785)")
     progress = "#pos-slider[data-lyrion-text-fade=crossfade]"
-    if delivery == "same album, artwork first":
+    if startup_cover:
+        page.evaluate("window.publishStatus('98de6215', 209785); window.art('98de6215'); window.track('Fire')")
+    elif delivery == "same album, artwork first":
         page.evaluate("window.publishStatus('98de6215', 209785); window.art('98de6215')")
         page.wait_for_function("window.__lyrionCoverTransition.ready")
         page.evaluate("window.track('Fire')")
+    elif delivery == "same album, slow cover load":
+        delayed = []
+        page.route("**/music/98de6215/**", lambda route: delayed.append(route))
+        page.evaluate("window.publishStatus('98de6215', 209785); window.art('98de6215'); window.track('Fire')")
+        page.wait_for_function("document.querySelector('.np-cover').naturalWidth === 0")
+        page.wait_for_selector(progress, state="attached")
+        held_cover = page.locator("canvas[data-lyrion-cover-overlay=hold]")
+        assert held_cover.count() == 1, "same-album cover must remain visible during load"
+        assert held_cover.evaluate("node => getComputedStyle(node).opacity") == "1"
+        assert held_cover.evaluate("node => node.getAnimations().length") == 0
+        assert delayed, "incoming artwork must still be waiting for its response"
+        page.unroute("**/music/98de6215/**")
+        for route in delayed:
+            route.fulfill(content_type="image/png", body=png)
+        page.wait_for_selector("[data-lyrion-cover-overlay=hold],[data-lyrion-cover-wait]", state="detached")
+        assert page.locator(".np-cover").evaluate("node => node.complete && node.naturalWidth > 0")
+    elif delivery == "same album, slow background load":
+        delayed = []
+        page.route("**/music/511fa6bf/**", lambda route: delayed.append(route))
+        page.evaluate("""() => {
+            window.publishStatus('98de6215', 209785); window.art('98de6215'); window.track('Fire');
+            document.querySelector('.np-bgnd-cover').style.backgroundImage = 'url(/music/511fa6bf/cover_1024x1024_f)';
+        }""")
+        page.wait_for_selector(progress, state="attached")
+        page.wait_for_function("document.querySelector('.np-cover').naturalWidth > 0")
+        backdrop = page.locator(".np-bgnd-cover")
+        assert "00be435b" in backdrop.evaluate("node => getComputedStyle(node).backgroundImage")
+        assert backdrop.evaluate("node => getComputedStyle(node).opacity === '1' && !node.getAnimations().length")
+        assert not page.evaluate("window.__lyrionCoverTransition.ready")
+        assert delayed, "incoming backdrop must still be waiting for its response"
+        page.unroute("**/music/511fa6bf/**")
+        for route in delayed:
+            route.fulfill(content_type="image/png", body=png)
+        page.wait_for_function("window.__lyrionCoverTransition.ready")
+        assert "511fa6bf" in backdrop.evaluate("node => getComputedStyle(node).backgroundImage")
     elif delivery == "same album, metadata first":
         page.evaluate("window.publishStatus('98de6215', 209785); window.track('Fire')")
         page.wait_for_selector(progress, state="attached")
@@ -67,11 +115,17 @@ def check_artwork_identity(browser, delivery):
         page.evaluate("window.publishStatus('33dd9bcc', 209785); window.art('33dd9bcc'); window.track('Working Class Hero')")
     elif delivery == "same album, background during decode":
         page.evaluate("""() => {
-            HTMLImageElement.prototype.decode = () => new Promise(resolve => { window.finishDecode = resolve; });
+            const decode = HTMLImageElement.prototype.decode;
+            HTMLImageElement.prototype.decode = function() {
+                if (!this.classList.contains('np-cover')) return decode.call(this);
+                return new Promise(resolve => { window.finishDecode = resolve; });
+            };
+            window.restoreDecode = () => { HTMLImageElement.prototype.decode = decode; };
             window.publishStatus('98de6215', 209785); window.art('98de6215'); window.track('Fire');
         }""")
         page.wait_for_function("typeof window.finishDecode === 'function'", timeout=4000)
         page.evaluate("""() => {
+            window.restoreDecode();
             window.finishDecode();
             document.querySelector('.np-bgnd-cover').style.backgroundImage = 'url(/music/511fa6bf/cover_1024x1024_f)';
         }""")
@@ -111,7 +165,9 @@ def check_artwork_identity(browser, delivery):
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(args=["--no-sandbox"])
-    for delivery in ("same album, artwork first", "same album, metadata first", "same album, rapid skip",
+    for delivery in ("same album, late subscription", "new album, startup status for another cover",
+                     "same album, slow cover load", "same album, slow background load",
+                     "same album, artwork first", "same album, metadata first", "same album, rapid skip",
                      "same album, background during decode",
                      "unchanged URL, new album", "new album, artwork first", "new album, metadata first",
                      "new album, unmatched status"):
