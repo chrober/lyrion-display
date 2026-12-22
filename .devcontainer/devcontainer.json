@@ -1,0 +1,14 @@
+{
+  "name": "Lyrion Display - Fire TV diagnostics",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "runArgs": ["--network=host"],
+  "containerEnv": {
+    "ANDROID_ADB_SERVER_PORT": "5038"
+  },
+  "remoteUser": "vscode",
+  "mounts": [
+    "source=lyrion-display-adb-keys,target=/home/vscode/.android,type=volume"
+  ]
+}

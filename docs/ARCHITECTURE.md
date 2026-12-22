@@ -100,6 +100,30 @@ adb shell am start -n com.chrober.lmsmaterial.nowplaying/.MainActivity \
 
 Do not expose an unauthenticated Lyrion server to the public internet merely for this app. It is designed for a **trusted local network**.
 
+### Fire TV diagnostics from WSL
+
+From an Ubuntu WSL terminal running its own Docker engine, open the repository with `code .`. In the **WSL: Ubuntu** window, run **Dev Containers: Reopen in Container**. The diagnostics container includes `adb`, not the Android build toolchain. It uses WSL's host network because the Docker bridge may not reach the Fire TV even when WSL itself can. The ADB server listens on local port 5038, not the default 5037; no port is published. A Docker volume retains its separate ADB key across rebuilds.
+
+On Fire TV, enable **ADB Debugging** in Developer Options and find its address under **Settings > My Fire TV > About > Network**. In the container terminal, substitute that address and approve the debugging prompt on the TV:
+
+```sh
+device=FIRE_TV_IP:5555
+adb connect "$device"
+adb devices -l
+adb -s "$device" shell getprop ro.build.version.sdk
+```
+
+After a crash, collect the existing buffers before restarting playback or clearing logs:
+
+```sh
+logs="$HOME/.local/state/lyrion-display"
+mkdir -p -m 700 "$logs"
+adb -s "$device" logcat -b main -b system -b crash -v threadtime -d > "$logs/fire-tv.log"
+adb -s "$device" shell dumpsys meminfo com.chrober.lmsmaterial.nowplaying > "$logs/meminfo.txt"
+```
+
+For a reproducible crash, run the same `logcat` command without `-d` before reproducing it and stop it with Ctrl+C afterward. Record the crash time and transition settings. Logs can contain private server or media information; keep them local and review before sharing. If `adb devices` says `unauthorized` or `offline`, check the TV for an authorization prompt. If it times out, check ADB Debugging, the IP, and whether WSL itself can reach that address. Disconnect with `adb disconnect "$device"` and leave ADB Debugging off when not needed.
+
 ## CI and releases
 
 - `.github/workflows/ci.yml` runs lint, unit tests and a debug APK build on PRs and changes to `main`. CI publishes a debug APK artifact for testing.
